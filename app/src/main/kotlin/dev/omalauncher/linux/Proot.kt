@@ -11,6 +11,7 @@ import dev.omalauncher.storage.PhoneStorage
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class Proot(
@@ -41,6 +42,42 @@ class Proot(
     @Volatile var graphicsEnv: List<String> = SOFTWARE_ENV
 
     private val prefs = LauncherData.prefs(context)
+
+
+    enum class RuntimeMode { PROOT, CHROOT }
+
+    var runtimeMode by mutableStateOf(
+        runCatching { RuntimeMode.valueOf(prefs.getString(RUNTIME_MODE, RuntimeMode.PROOT.name)!!) }
+            .getOrDefault(RuntimeMode.PROOT),
+    )
+        private set
+
+    @Volatile private var chrootCapabilityChecked = false
+    @Volatile private var chrootCapabilityAvailable = false
+
+    fun chrootAvailable(): Boolean {
+        val available = runCatching {
+            val process = ProcessBuilder(
+                "su", "-c",
+                "test \"$(id -u)\" = 0 && command -v unshare >/dev/null && command -v chroot >/dev/null && command -v mount >/dev/null && unshare -m /system/bin/sh -c 'mount --make-rprivate /'",
+            ).redirectErrorStream(true).start()
+            if (!process.waitFor(6, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                false
+            } else process.exitValue() == 0
+        }.getOrDefault(false)
+        chrootCapabilityChecked = true
+        chrootCapabilityAvailable = available
+        return available
+    }
+
+    fun selectRuntimeMode(mode: RuntimeMode): Boolean {
+        if (!stopped) return false
+        if (mode == RuntimeMode.CHROOT && !(chrootCapabilityChecked && chrootCapabilityAvailable)) return false
+        runtimeMode = mode
+        prefs.edit { putString(RUNTIME_MODE, mode.name) }
+        return true
+    }
 
     var cpuPinning by mutableStateOf(prefs.getBoolean(CPU_PINNING, true))
         private set
@@ -257,6 +294,7 @@ class Proot(
         keepChildren: Boolean = false,
     ): ProcessBuilder {
         if (stopped) throw java.io.IOException("Linux is stopped")
+        if (runtimeMode == RuntimeMode.CHROOT) return chrootProcess(script)
         return ProcessBuilder(command(script, keepChildren)).apply {
             environment().apply {
                 clear()
@@ -274,6 +312,79 @@ class Proot(
         }
     }
 
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    private fun chrootProcess(script: String): ProcessBuilder {
+        if (!chrootAvailable()) throw java.io.IOException("Chroot requirements are unavailable")
+        val root = rootfs.canonicalFile
+        val data = filesDir.canonicalFile
+        if (!root.isDirectory || !root.path.startsWith(data.path + File.separator)) {
+            throw java.io.IOException("Linux rootfs is not inside the app data directory")
+        }
+
+        val mounts = buildList {
+            add("/dev" to File("/dev"))
+            add("/proc" to File("/proc"))
+            add("/sys" to sysDir)
+            add("/sys/devices/system/cpu" to File("/sys/devices/system/cpu"))
+            addAll(binds)
+            if (cjkFont.isFile) add(GUEST_CJK_FONT to cjkFont)
+        }.distinctBy { it.first }
+
+        val mountCommands = mounts.map { (guest, host) ->
+            val target = File(root, guest.removePrefix("/"))
+            if (host.isDirectory) {
+                if (!target.exists() && !target.mkdirs()) throw java.io.IOException("Cannot create mount point: $guest")
+            } else {
+                target.parentFile?.mkdirs()
+                if (!target.exists() && !target.createNewFile()) throw java.io.IOException("Cannot create mount point: $guest")
+            }
+            "mount --bind " + shellQuote(host.canonicalPath) + " " + shellQuote(target.canonicalPath)
+        }
+        val unmountCommands = mounts.asReversed().map { (guest, _) ->
+            "umount " + shellQuote(File(root, guest.removePrefix("/")).canonicalPath) + " 2>/dev/null || true"
+        }
+
+        val environment = mutableListOf(
+            "HOME=$GUEST_HOME",
+            "USER=root",
+            "LANG=C.UTF-8",
+            "TZ=" + java.util.TimeZone.getDefault().id,
+            "TERM=xterm-256color",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/root/.local/bin:/root/.local/share/mise/shims",
+            "MISE_NPM_PACKAGE_MANAGER=npm",
+            "DISABLE_AUTOUPDATER=1",
+            "OPENCODE_DISABLE_AUTOUPDATE=1",
+            "GROK_DISABLE_AUTOUPDATER=1",
+            "BROWSER=xdg-open",
+            "EDITOR=" + EDIT_COMMAND,
+            "VISUAL=" + EDIT_COMMAND,
+            "XDG_RUNTIME_DIR=" + GUEST_RUNTIME_DIR,
+            "DBUS_SESSION_BUS_ADDRESS=" + SessionBus.ADDRESS,
+            "WAYLAND_DISPLAY=" + waylandSocket.name,
+            "XDG_SESSION_TYPE=wayland",
+            "GDK_BACKEND=wayland",
+            "QT_QPA_PLATFORM=wayland",
+            "MOZ_ENABLE_WAYLAND=1",
+            "SDL_VIDEODRIVER=wayland",
+        )
+        environment += graphicsEnv
+        if (cpuPinning && fastLane.isFile) environment += "LD_PRELOAD=" + FAST_LANE
+
+        val guestCommand = (
+            listOf("/usr/bin/env", "-i") + environment + listOf("/bin/sh", "-c", script)
+        ).joinToString(" ") { shellQuote(it) }
+        val body = buildString {
+            append("set -eu; mount --make-rprivate /; ")
+            mountCommands.forEach { append(it).append("; ") }
+            append("trap ").append(shellQuote(unmountCommands.joinToString("; "))).append(" EXIT; ")
+            append("chroot ").append(shellQuote(root.path)).append(" ").append(guestCommand)
+        }
+        return ProcessBuilder("su", "-c", "unshare -m /system/bin/sh -c " + shellQuote(body))
+            .redirectErrorStream(true)
+    }
+
     fun ptyCommand(script: String): Pair<List<String>, List<String>> {
         val builder = process(script)
         return builder.command() to builder.environment().map { (name, value) -> "$name=$value" }
@@ -281,6 +392,7 @@ class Proot(
 
     companion object {
         private const val CPU_PINNING = "proot_cpu_pinning"
+        private const val RUNTIME_MODE = "linux_runtime_mode"
 
         const val GUEST_HOME = "/root"
 
