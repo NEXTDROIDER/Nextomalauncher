@@ -57,16 +57,23 @@ class Proot(
 
     fun chrootAvailable(force: Boolean = false): Boolean {
         if (!force && chrootCapabilityChecked) return chrootCapabilityAvailable
-        val available = rootfs.isDirectory && File(rootfs, "usr/bin/setpriv").canExecute() && runCatching {
-            val process = ProcessBuilder(
-                "su", "-c",
-                "test \"$(id -u)\" = 0 && command -v unshare >/dev/null && command -v chroot >/dev/null && command -v mount >/dev/null && unshare -m /system/bin/sh -c 'mount --make-rprivate /'",
-            ).redirectErrorStream(true).start()
+        val probe = File(filesDir, ".chroot-capability")
+        val source = File(probe, "source")
+        val target = File(probe, "target")
+        val available = runCatching {
+            if (!rootfs.isDirectory || !File(rootfs, "usr/bin/setpriv").canExecute()) return@runCatching false
+            if (!source.mkdirs() || !target.mkdirs()) return@runCatching false
+            val mountProbe = "mount --make-rprivate / && mount -o bind " +
+                shellQuote(source.canonicalPath) + " " + shellQuote(target.canonicalPath) +
+                " && umount " + shellQuote(target.canonicalPath)
+            val rootProbe = "test \"$(id -u)\" = 0 && command -v unshare >/dev/null && command -v chroot >/dev/null && command -v mount >/dev/null && unshare -m /system/bin/sh -c " + shellQuote(mountProbe)
+            val process = ProcessBuilder("su", "-c", rootProbe).redirectErrorStream(true).start()
             if (!process.waitFor(30, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
                 false
             } else process.exitValue() == 0
         }.getOrDefault(false)
+        LauncherData.deleteTree(probe)
         chrootCapabilityChecked = true
         chrootCapabilityAvailable = available
         return available
