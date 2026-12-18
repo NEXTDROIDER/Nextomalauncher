@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import dev.omalauncher.Runtime
 import dev.omalauncher.R
 import dev.omalauncher.linux.AGENTS
+import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.LinuxState
 import kotlinx.coroutines.Dispatchers
