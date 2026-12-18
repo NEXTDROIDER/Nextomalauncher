@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +39,7 @@ import dev.omalauncher.linux.AGENTS
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.LinuxState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -132,6 +134,8 @@ private fun Installed(runtime: Runtime) {
     }
     Spacer(Modifier.height(8.dp))
     RunningRow(runtime)
+    Spacer(Modifier.height(8.dp))
+    RuntimeModeRow(runtime)
     if (runtime.gpu.supported && !runtime.linuxStopped) {
         Spacer(Modifier.height(8.dp))
         GpuRow(runtime)
@@ -202,6 +206,49 @@ private fun RunningRow(runtime: Runtime) {
                 BracketAction(stringResource(R.string.linux_cancel), Palette.muted, Modifier.passesKeys()) { asked = false }
             }
         }
+    }
+}
+
+
+@Composable
+private fun RuntimeModeRow(runtime: Runtime) {
+    val proot = runtime.proot
+    var checking by remember { mutableStateOf(false) }
+    var unavailable by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BasicText(stringResource(R.string.linux_runtime_title), style = Mono.copy(fontSize = TextSize.Item))
+        BasicText(
+            stringResource(if (proot.runtimeMode == Proot.RuntimeMode.PROOT) R.string.linux_runtime_proot else R.string.linux_runtime_chroot),
+            style = Mono.copy(color = Palette.green, fontSize = TextSize.Small),
+        )
+        if (runtime.linuxStopped && proot.stopped) {
+            Row {
+                BracketAction(stringResource(R.string.linux_runtime_proot), if (proot.runtimeMode == Proot.RuntimeMode.PROOT) Palette.green else Palette.accent, Modifier.takesPassedKeys().passesKeys()) {
+                    unavailable = false
+                    proot.selectRuntimeMode(Proot.RuntimeMode.PROOT)
+                }
+                BracketAction(stringResource(R.string.linux_runtime_chroot), if (proot.runtimeMode == Proot.RuntimeMode.CHROOT) Palette.green else Palette.accent, Modifier.takesPassedKeys().passesKeys()) {
+                    if (!checking) {
+                        checking = true
+                        unavailable = false
+                        scope.launch {
+                            val available = withContext(Dispatchers.IO) { proot.chrootAvailable(force = true) }
+                            if (available) {
+                                if (!proot.selectRuntimeMode(Proot.RuntimeMode.CHROOT)) unavailable = true
+                            } else {
+                                unavailable = true
+                            }
+                            checking = false
+                        }
+                    }
+                }
+            }
+        } else {
+            BasicText(stringResource(R.string.linux_runtime_stop_hint), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+        }
+        if (checking) BasicText(stringResource(R.string.linux_runtime_checking), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+        if (unavailable) BasicText(stringResource(R.string.linux_runtime_unavailable), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
     }
 }
 
