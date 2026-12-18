@@ -343,6 +343,7 @@ class Proot(
         val mounts = buildList {
             add("/dev" to File("/dev"))
             add("/proc" to File("/proc"))
+            addAll(procShim.binds.toList())
             add("/sys" to sysDir)
             add("/sys/devices/system/cpu" to File("/sys/devices/system/cpu"))
             addAll(binds)
