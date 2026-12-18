@@ -246,4 +246,10 @@
     <string name="linux_app_uninstall_failed">не удалось удалить %1$s</string>
     <string name="licenses_use_digital_eye">анимированные обои, автор daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">цифры в обоях digital eye</string>
+    <string name="linux_runtime_title">среда выполнения Linux</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Полностью остановите Linux перед переключением режима.</string>
+    <string name="linux_runtime_checking">Проверка root-доступа и поддержки монтирования…</string>
+    <string name="linux_runtime_unavailable">Chroot недоступен: нужны root-доступ, пространства имён монтирования, chroot и bind-монтирование.</string>
 </resources>
