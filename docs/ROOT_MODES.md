@@ -1,8 +1,8 @@
-# NextDroider runtime modes: PRoot and Chroot
+# PRoot and Chroot runtime modes
 
-This fork keeps Omalauncher's existing Android/Wayland window model and adds a
-runtime abstraction so the Linux userspace can be started in either PRoot or
-Chroot mode.
+This change adds PRoot/Chroot selection to the existing Omalauncher codebase while preserving its Android/Wayland window model.
+
+Compatibility is mandatory: keep the existing `applicationId` and namespace (`dev.omalauncher`), manifest component names, persisted preference keys, rootfs location and existing installation data. Do not rename the app, package, activities, services or internal identifiers as part of this feature.
 
 ## Product goals
 
