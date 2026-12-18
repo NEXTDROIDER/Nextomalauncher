@@ -62,7 +62,7 @@ class Proot(
         val target = File(probe, "target")
         val available = runCatching {
             if (!rootfs.isDirectory || !File(rootfs, "usr/bin/setpriv").canExecute()) return@runCatching false
-            if (!source.mkdirs() || !target.mkdirs()) return@runCatching false
+            if ((!source.isDirectory && !source.mkdirs()) || (!target.isDirectory && !target.mkdirs())) return@runCatching false
             val mountProbe = "mount --make-rprivate / && mount -o bind " +
                 shellQuote(source.canonicalPath) + " " + shellQuote(target.canonicalPath) +
                 " && umount " + shellQuote(target.canonicalPath)
