@@ -88,7 +88,7 @@ class Proot(
         prefs.edit { putBoolean(CPU_PINNING, on) }
     }
 
-    @Volatile var stopped = false
+    var stopped by mutableStateOf(false)
 
     private val fastLaneSource = File(nativeDir, "libfastpath.so")
     private val fastLane = File(rootfs, FAST_LANE.removePrefix("/"))
