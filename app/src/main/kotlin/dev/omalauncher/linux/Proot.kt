@@ -55,7 +55,8 @@ class Proot(
     @Volatile private var chrootCapabilityChecked = false
     @Volatile private var chrootCapabilityAvailable = false
 
-    fun chrootAvailable(): Boolean {
+    fun chrootAvailable(force: Boolean = false): Boolean {
+        if (!force && chrootCapabilityChecked) return chrootCapabilityAvailable
         val available = runCatching {
             val process = ProcessBuilder(
                 "su", "-c",
@@ -271,6 +272,15 @@ class Proot(
      * processes are the only ones whose /proc entries we can read.
      */
     fun killAll() {
+        if (runtimeMode == RuntimeMode.CHROOT) {
+            val root = runCatching { rootfs.canonicalPath }.getOrNull() ?: return
+            val command = "for d in /proc/[0-9]*; do pid=\\$(basename \\"\\$d\\"); r=\\$(readlink \\"\\$d/root\\" 2>/dev/null || true); if [ \\"\\$r\\" = " + shellQuote(root) + " ]; then kill -9 \\"\\$pid\\" 2>/dev/null || true; fi; done"
+            runCatching {
+                val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+                if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly()
+            }
+            return
+        }
         val proot = File(nativeDir, "libproot.so").path
         val loader = File(nativeDir, "libproot-loader.so").path
         for (dir in File("/proc").listFiles().orEmpty()) {
