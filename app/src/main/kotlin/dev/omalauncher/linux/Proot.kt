@@ -311,7 +311,7 @@ class Proot(
         keepChildren: Boolean = false,
     ): ProcessBuilder {
         if (stopped) throw java.io.IOException("Linux is stopped")
-        if (runtimeMode == RuntimeMode.CHROOT) return chrootProcess(script)
+        if (runtimeMode == RuntimeMode.CHROOT) return chrootProcess(script, keepChildren)
         return ProcessBuilder(command(script, keepChildren)).apply {
             environment().apply {
                 clear()
@@ -332,7 +332,7 @@ class Proot(
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
-    private fun chrootProcess(script: String): ProcessBuilder {
+    private fun chrootProcess(script: String, keepChildren: Boolean): ProcessBuilder {
         if (!chrootAvailable()) throw java.io.IOException("Chroot requirements are unavailable")
         val root = rootfs.canonicalFile
         val data = filesDir.canonicalFile
@@ -399,7 +399,15 @@ class Proot(
             append("set -eu; mount --make-rprivate /; ")
             mountCommands.forEach { append(it).append("; ") }
             append("trap ").append(shellQuote(unmountCommands.joinToString("; "))).append(" EXIT; ")
-            append("chroot ").append(shellQuote(root.path)).append(" ").append(guestCommand)
+            append("set +e; chroot ").append(shellQuote(root.path)).append(" ").append(guestCommand).append("; guest_status=\$?; set -e; ")
+            append("find_guest_pids() { for p in /proc/[0-9]*; do if [ \"\$(readlink \"\$p/root\" 2>/dev/null || true)\" = ")
+                .append(shellQuote(root.path)).append(" ]; then basename \"\$p\"; fi; done; }; ")
+            if (keepChildren) {
+                append("while [ -n \"\$(find_guest_pids)\" ]; do sleep 1; done; ")
+            } else {
+                append("for pid in \$(find_guest_pids); do kill -9 \"\$pid\" 2>/dev/null || true; done; ")
+            }
+            append("exit \"\$guest_status\"")
         }
         return ProcessBuilder("su", "-c", "unshare -m /system/bin/sh -c " + shellQuote(body))
             .redirectErrorStream(true)
