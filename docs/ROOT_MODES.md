@@ -1,83 +1,36 @@
 # PRoot and Chroot runtime modes
 
-This change adds PRoot/Chroot selection to the existing Omalauncher codebase while preserving its Android/Wayland window model.
+The existing Omalauncher app keeps its Android/Wayland window model and rootfs. PRoot remains the default; Chroot is an optional mode selected in Settings → Linux after the Linux session is fully stopped.
 
-Compatibility is mandatory: keep the existing `applicationId` and namespace (`dev.omalauncher`), manifest component names, persisted preference keys, rootfs location and existing installation data. Do not rename the app, package, activities, services or internal identifiers as part of this feature.
+## Compatibility
 
-## Product goals
+- Keep the existing `applicationId` and namespace (`dev.omalauncher`).
+- Keep manifest component names, existing preference keys, rootfs location and user data.
+- Existing installs default to PRoot. Changing modes does not reinstall or move the rootfs.
+- Linux GUI apps continue to use the existing Wayland server and Android window tasks.
 
-- Keep PRoot as the default and fully supported unprivileged mode.
-- Offer Chroot only when the device has a working root provider and the
-  required kernel/mount features are available.
-- Reuse one distribution root filesystem and the same home directory in both
-  modes. Switching modes must stop the current session cleanly first.
-- Keep Linux GUI applications as normal Omalauncher Android tasks/windows;
-  do not replace the compositor with a separate VNC desktop.
-- Never silently elevate privileges. The user explicitly selects Chroot and
-  approves the root-provider prompt.
+## Implementation
 
-## Runtime model
+The existing `Proot` class remains the shared owner of path translation, rootfs and process lifecycle. Its `process()` method selects the persisted `RuntimeMode`:
 
-The existing `Proot` object remains the owner of the rootfs, path translation and process lifecycle. Its `process()` method selects the persisted runtime mode, so the terminal, app launcher, widgets and Wayland windows keep using their existing interfaces:
+- `PROOT` uses the existing patched Termux PRoot invocation without changing its environment.
+- `CHROOT` runs the same guest command through the root provider in a private mount namespace. It binds the existing `/dev`, `/proc`, `/sys`, temporary, runtime, storage and launcher-data paths.
+- Chroot mount targets are checked to remain inside the existing app-private rootfs. Bind mounts are cleaned up when the command exits.
+- Guest commands run through the rootfs `setpriv` with an empty capability bounding set and `no-new-privs`; no general-purpose root shell is exposed to widgets.
+- Chroot is only selectable after Linux is fully stopped. PRoot remains selectable without root access.
 
-- `LinuxRuntime`: start, stop, execute, queryStatus and capability checks.
-- `ProotRuntime`: wraps the existing patched Termux PRoot invocation. It must
-  preserve the current environment, path translation, signals and exit codes.
-- `ChrootRuntime`: uses a narrowly scoped root helper. The helper validates
-  the selected rootfs path, prepares only the mounts needed by the distro,
-  enters the rootfs, drops unnecessary capabilities where possible, and
-  launches the requested command. It must not expose a general-purpose
-  privileged shell to widgets or guest applications.
-- `RuntimeMode`: persisted setting with `PROOT` as the default. A mode change
-  is applied only after all Linux processes/windows are shut down.
+## Capability checks
 
-## Chroot capability checks
+Before enabling Chroot, the app checks that:
 
-Chroot is not equivalent to PRoot and cannot be enabled merely because a
-`su` binary exists. Before offering it, the app checks:
+1. The root provider responds as UID 0.
+2. `unshare` can create a private mount namespace.
+3. Bind mounts and unmounts work inside that namespace.
+4. `chroot`, `mount` and the rootfs `/usr/bin/setpriv` are available.
+5. The existing rootfs is present inside the app's private data directory.
 
-1. A root provider responds to a harmless identity/capability probe.
-2. The device permits the required mount namespace and bind mounts.
-3. The rootfs is on a filesystem/location usable by the helper.
-4. Required `/dev`, `/proc`, `/sys` and Android integration mounts can be
-   prepared safely for this device.
-5. The target architecture and userspace match the device ABI.
+A failed check leaves PRoot available. Android system partitions are never remounted and verified-boot state is never changed.
 
-If a check fails, explain the missing capability and leave PRoot available.
-Do not remount Android system partitions or change verified-boot state.
+## Validation still required
 
-## UI
-
-Add Settings → Linux environment → Runtime mode:
-
-- PRoot (recommended; no root required)
-- Chroot (requires root; show a capability check before activation)
-
-Show the active mode and a clear status/error message. The Linux app launcher,
-terminal and window manager should not need to know which runtime is active.
-
-## Migration and compatibility
-
-- Existing installations remain in PRoot mode after updating.
-- Do not move, delete or recreate the existing rootfs when changing modes.
-- Back up runtime configuration before migration.
-- If Chroot fails to start, offer an explicit switch back to PRoot; never
-  silently retry a privileged command in another mode.
-- Keep the original upstream license and third-party notices intact.
-
-## Implementation sequence
-
-1. Trace the current PRoot launch, process lifecycle, environment and window
-   launch paths; add tests around the existing behavior.
-2. Extract the runtime interface without changing PRoot behavior.
-3. Add settings model/UI and capability-reporting tests.
-4. Implement a minimal, auditable root helper and Chroot integration behind
-   an experimental feature flag.
-5. Test on rooted and non-rooted arm64 devices, including failure and rollback
-   paths, before enabling Chroot by default.
-
-## Device-specific note
-
-Root availability, Android version and CPU architecture do not prove that a
-particular kernel supports all Chroot requirements. Device capability checks
-must determine availability at runtime. PRoot remains the safe fallback.
+The code path is implemented, but must still be built and tested on rooted and non-rooted arm64 devices. In particular, confirm that the device's root provider, mount namespace behavior and Android graphics/device permissions work with the selected rootfs. Chroot remains opt-in; do not treat a successful capability probe as proof that every Linux GUI application will work.
