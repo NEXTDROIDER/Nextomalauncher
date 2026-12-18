@@ -57,12 +57,12 @@ class Proot(
 
     fun chrootAvailable(force: Boolean = false): Boolean {
         if (!force && chrootCapabilityChecked) return chrootCapabilityAvailable
-        val available = runCatching {
+        val available = rootfs.isDirectory && File(rootfs, "usr/bin/setpriv").canExecute() && runCatching {
             val process = ProcessBuilder(
                 "su", "-c",
                 "test \"$(id -u)\" = 0 && command -v unshare >/dev/null && command -v chroot >/dev/null && command -v mount >/dev/null && unshare -m /system/bin/sh -c 'mount --make-rprivate /'",
             ).redirectErrorStream(true).start()
-            if (!process.waitFor(6, TimeUnit.SECONDS)) {
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
                 false
             } else process.exitValue() == 0
@@ -350,7 +350,9 @@ class Proot(
                 target.parentFile?.mkdirs()
                 if (!target.exists() && !target.createNewFile()) throw java.io.IOException("Cannot create mount point: $guest")
             }
-            "mount --bind " + shellQuote(host.canonicalPath) + " " + shellQuote(target.canonicalPath)
+            val canonicalTarget = target.canonicalFile
+            if (!canonicalTarget.path.startsWith(root.path + File.separator)) throw java.io.IOException("Unsafe mount point: $guest")
+            "mount -o bind " + shellQuote(host.canonicalPath) + " " + shellQuote(canonicalTarget.path)
         }
         val unmountCommands = mounts.asReversed().map { (guest, _) ->
             "umount " + shellQuote(File(root, guest.removePrefix("/")).canonicalPath) + " 2>/dev/null || true"
@@ -383,7 +385,7 @@ class Proot(
         if (cpuPinning && fastLane.isFile) environment += "LD_PRELOAD=" + FAST_LANE
 
         val guestCommand = (
-            listOf("/usr/bin/env", "-i") + environment + listOf("/bin/sh", "-c", script)
+            listOf("/usr/bin/setpriv", "--bounding-set=-all", "--no-new-privs", "/usr/bin/env", "-i") + environment + listOf("/bin/sh", "-c", script)
         ).joinToString(" ") { shellQuote(it) }
         val body = buildString {
             append("set -eu; mount --make-rprivate /; ")
