@@ -274,7 +274,7 @@ class Proot(
     fun killAll() {
         if (runtimeMode == RuntimeMode.CHROOT) {
             val root = runCatching { rootfs.canonicalPath }.getOrNull() ?: return
-            val command = "for d in /proc/[0-9]*; do pid=\\$(basename \\"\\$d\\"); r=\\$(readlink \\"\\$d/root\\" 2>/dev/null || true); if [ \\"\\$r\\" = " + shellQuote(root) + " ]; then kill -9 \\"\\$pid\\" 2>/dev/null || true; fi; done"
+            val command = "for d in /proc/[0-9]*; do pid=\$(basename \"\$d\"); r=\$(readlink \"\$d/root\" 2>/dev/null || true); if [ \"\$r\" = " + shellQuote(root) + " ]; then kill -9 \"\$pid\" 2>/dev/null || true; fi; done
             runCatching {
                 val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
                 if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly()
