@@ -2,8 +2,7 @@
 
 How Omalauncher is put together, for anyone working on it.
 
-An Android home-screen launcher that runs Arch Linux ARM under proot and acts
-as its Wayland compositor. The home screen (widgets, pinned apps, the bar
+An Android home-screen launcher that runs Arch Linux ARM under PRoot by default, with an optional root-backed Chroot mode, and acts as its Wayland compositor. The home screen (widgets, pinned apps, the bar
 and its app list) is Jetpack Compose; every Linux window opens as its own Android task,
 so it gets a Recents card and behaves like a separate app.
 

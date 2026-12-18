@@ -11,6 +11,7 @@ import dev.omalauncher.storage.PhoneStorage
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class Proot(
@@ -42,6 +43,50 @@ class Proot(
 
     private val prefs = LauncherData.prefs(context)
 
+
+    enum class RuntimeMode { PROOT, CHROOT }
+
+    var runtimeMode by mutableStateOf(
+        runCatching { RuntimeMode.valueOf(prefs.getString(RUNTIME_MODE, RuntimeMode.PROOT.name)!!) }
+            .getOrDefault(RuntimeMode.PROOT),
+    )
+        private set
+
+    @Volatile private var chrootCapabilityChecked = false
+    @Volatile private var chrootCapabilityAvailable = false
+
+    fun chrootAvailable(force: Boolean = false): Boolean {
+        if (!force && chrootCapabilityChecked) return chrootCapabilityAvailable
+        val probe = File(filesDir, ".chroot-capability")
+        val source = File(probe, "source")
+        val target = File(probe, "target")
+        val available = runCatching {
+            if (!rootfs.isDirectory || !File(rootfs, "usr/bin/setpriv").canExecute()) return@runCatching false
+            if ((!source.isDirectory && !source.mkdirs()) || (!target.isDirectory && !target.mkdirs())) return@runCatching false
+            val mountProbe = "mount --make-rprivate / && mount -o bind " +
+                shellQuote(source.canonicalPath) + " " + shellQuote(target.canonicalPath) +
+                " && umount " + shellQuote(target.canonicalPath)
+            val rootProbe = "test \"$(id -u)\" = 0 && command -v unshare >/dev/null && command -v chroot >/dev/null && command -v mount >/dev/null && unshare -m /system/bin/sh -c " + shellQuote(mountProbe)
+            val process = ProcessBuilder("su", "-c", rootProbe).redirectErrorStream(true).start()
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                false
+            } else process.exitValue() == 0
+        }.getOrDefault(false)
+        LauncherData.deleteTree(probe)
+        chrootCapabilityChecked = true
+        chrootCapabilityAvailable = available
+        return available
+    }
+
+    fun selectRuntimeMode(mode: RuntimeMode): Boolean {
+        if (!stopped) return false
+        if (mode == RuntimeMode.CHROOT && !(chrootCapabilityChecked && chrootCapabilityAvailable)) return false
+        runtimeMode = mode
+        prefs.edit { putString(RUNTIME_MODE, mode.name) }
+        return true
+    }
+
     var cpuPinning by mutableStateOf(prefs.getBoolean(CPU_PINNING, true))
         private set
 
@@ -50,7 +95,7 @@ class Proot(
         prefs.edit { putBoolean(CPU_PINNING, on) }
     }
 
-    @Volatile var stopped = false
+    var stopped by mutableStateOf(false)
 
     private val fastLaneSource = File(nativeDir, "libfastpath.so")
     private val fastLane = File(rootfs, FAST_LANE.removePrefix("/"))
@@ -234,6 +279,15 @@ class Proot(
      * processes are the only ones whose /proc entries we can read.
      */
     fun killAll() {
+        if (runtimeMode == RuntimeMode.CHROOT) {
+            val root = runCatching { rootfs.canonicalPath }.getOrNull() ?: return
+            val command = "for d in /proc/[0-9]*; do pid=\$(basename \"\$d\"); r=\$(readlink \"\$d/root\" 2>/dev/null || true); if [ \"\$r\" = " + shellQuote(root) + " ]; then kill -9 \"\$pid\" 2>/dev/null || true; fi; done"
+            runCatching {
+                val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+                if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly()
+            }
+            return
+        }
         val proot = File(nativeDir, "libproot.so").path
         val loader = File(nativeDir, "libproot-loader.so").path
         for (dir in File("/proc").listFiles().orEmpty()) {
@@ -257,6 +311,7 @@ class Proot(
         keepChildren: Boolean = false,
     ): ProcessBuilder {
         if (stopped) throw java.io.IOException("Linux is stopped")
+        if (runtimeMode == RuntimeMode.CHROOT) return chrootProcess(script, keepChildren)
         return ProcessBuilder(command(script, keepChildren)).apply {
             environment().apply {
                 clear()
@@ -274,6 +329,90 @@ class Proot(
         }
     }
 
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    private fun chrootProcess(script: String, keepChildren: Boolean): ProcessBuilder {
+        if (!chrootAvailable()) throw java.io.IOException("Chroot requirements are unavailable")
+        val root = rootfs.canonicalFile
+        val data = filesDir.canonicalFile
+        if (!root.isDirectory || !root.path.startsWith(data.path + File.separator)) {
+            throw java.io.IOException("Linux rootfs is not inside the app data directory")
+        }
+
+        val mounts = buildList {
+            add("/dev" to File("/dev"))
+            add("/proc" to File("/proc"))
+            addAll(procShim.binds.toList())
+            add("/sys" to sysDir)
+            add("/sys/devices/system/cpu" to File("/sys/devices/system/cpu"))
+            addAll(binds)
+            if (cjkFont.isFile) add(GUEST_CJK_FONT to cjkFont)
+        }.distinctBy { it.first }
+
+        val mountCommands = mounts.map { (guest, host) ->
+            val target = File(root, guest.removePrefix("/"))
+            if (host.isDirectory) {
+                if (!target.exists() && !target.mkdirs()) throw java.io.IOException("Cannot create mount point: $guest")
+            } else {
+                target.parentFile?.mkdirs()
+                if (!target.exists() && !target.createNewFile()) throw java.io.IOException("Cannot create mount point: $guest")
+            }
+            val canonicalTarget = target.canonicalFile
+            if (!canonicalTarget.path.startsWith(root.path + File.separator)) throw java.io.IOException("Unsafe mount point: $guest")
+            "mount -o bind " + shellQuote(host.canonicalPath) + " " + shellQuote(canonicalTarget.path)
+        }
+        val unmountCommands = mounts.asReversed().map { (guest, _) ->
+            "umount " + shellQuote(File(root, guest.removePrefix("/")).canonicalPath) + " 2>/dev/null || true"
+        }
+
+        val environment = mutableListOf(
+            "HOME=$GUEST_HOME",
+            "USER=root",
+            "LANG=C.UTF-8",
+            "TZ=" + java.util.TimeZone.getDefault().id,
+            "TERM=xterm-256color",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/root/.local/bin:/root/.local/share/mise/shims",
+            "MISE_NPM_PACKAGE_MANAGER=npm",
+            "DISABLE_AUTOUPDATER=1",
+            "OPENCODE_DISABLE_AUTOUPDATE=1",
+            "GROK_DISABLE_AUTOUPDATER=1",
+            "BROWSER=xdg-open",
+            "EDITOR=" + EDIT_COMMAND,
+            "VISUAL=" + EDIT_COMMAND,
+            "XDG_RUNTIME_DIR=" + GUEST_RUNTIME_DIR,
+            "DBUS_SESSION_BUS_ADDRESS=" + SessionBus.ADDRESS,
+            "WAYLAND_DISPLAY=" + waylandSocket.name,
+            "XDG_SESSION_TYPE=wayland",
+            "GDK_BACKEND=wayland",
+            "QT_QPA_PLATFORM=wayland",
+            "MOZ_ENABLE_WAYLAND=1",
+            "SDL_VIDEODRIVER=wayland",
+        )
+        environment += graphicsEnv
+        if (cpuPinning && fastLane.isFile) environment += "LD_PRELOAD=" + FAST_LANE
+
+        val guestCommand = (
+            listOf("/usr/bin/setpriv", "--bounding-set=-all", "--no-new-privs", "/usr/bin/env", "-i") + environment + listOf("/bin/sh", "-c", script)
+        ).joinToString(" ") { shellQuote(it) }
+        val body = buildString {
+            append("set -eu; mount --make-rprivate /; ")
+            mountCommands.forEach { append(it).append("; ") }
+            append("trap ").append(shellQuote(unmountCommands.joinToString("; "))).append(" EXIT; ")
+            append("set +e; chroot ").append(shellQuote(root.path)).append(" ").append(guestCommand).append("; guest_status=\$?; set -e; ")
+            append("find_guest_pids() { for p in /proc/[0-9]*; do if [ \"\$(readlink \"\$p/root\" 2>/dev/null || true)\" = ")
+                .append(shellQuote(root.path)).append(" ]; then basename \"\$p\"; fi; done; }; ")
+            if (keepChildren) {
+                append("while [ -n \"\$(find_guest_pids)\" ]; do sleep 1; done; ")
+            } else {
+                append("for pid in \$(find_guest_pids); do kill -9 \"\$pid\" 2>/dev/null || true; done; ")
+            }
+            append("exit \"\$guest_status\"")
+        }
+        return ProcessBuilder("su", "-c", "unshare -m /system/bin/sh -c " + shellQuote(body))
+            .redirectErrorStream(true)
+    }
+
     fun ptyCommand(script: String): Pair<List<String>, List<String>> {
         val builder = process(script)
         return builder.command() to builder.environment().map { (name, value) -> "$name=$value" }
@@ -281,6 +420,7 @@ class Proot(
 
     companion object {
         private const val CPU_PINNING = "proot_cpu_pinning"
+        private const val RUNTIME_MODE = "linux_runtime_mode"
 
         const val GUEST_HOME = "/root"
 

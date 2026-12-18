@@ -245,4 +245,10 @@
     <string name="linux_app_uninstall_failed">не вдалося видалити %1$s</string>
     <string name="licenses_use_digital_eye">анімовані шпалери, автор daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">цифри в шпалерах digital eye</string>
+    <string name="linux_runtime_title">середовище Linux</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Повністю зупиніть Linux перед перемиканням режиму.</string>
+    <string name="linux_runtime_checking">Перевірка root-доступу та підтримки монтування…</string>
+    <string name="linux_runtime_unavailable">Chroot недоступний: потрібні root-доступ, простори імен монтування, chroot і bind-монтування.</string>
 </resources>
