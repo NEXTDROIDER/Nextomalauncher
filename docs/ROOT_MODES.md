@@ -18,7 +18,7 @@ Compatibility is mandatory: keep the existing `applicationId` and namespace (`de
 
 ## Runtime model
 
-Introduce a small runtime interface (names are proposals until implementation):
+The existing `Proot` object remains the owner of the rootfs, path translation and process lifecycle. Its `process()` method selects the persisted runtime mode, so the terminal, app launcher, widgets and Wayland windows keep using their existing interfaces:
 
 - `LinuxRuntime`: start, stop, execute, queryStatus and capability checks.
 - `ProotRuntime`: wraps the existing patched Termux PRoot invocation. It must
@@ -34,7 +34,7 @@ Introduce a small runtime interface (names are proposals until implementation):
 ## Chroot capability checks
 
 Chroot is not equivalent to PRoot and cannot be enabled merely because a
-`su` binary exists. Before offering it, check:
+`su` binary exists. Before offering it, the app checks:
 
 1. A root provider responds to a harmless identity/capability probe.
 2. The device permits the required mount namespace and bind mounts.
