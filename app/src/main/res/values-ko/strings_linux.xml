@@ -283,4 +283,9 @@
     <string name="licenses_use_digital_eye">daniil43ru 제작 움직이는 배경화면</string>
     <string name="licenses_use_jetbrains_mono">digital eye 배경화면의 숫자</string>
     <string name="linux_runtime_title">Linux 런타임 환경</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">런타임 모드를 전환하기 전에 Linux를 완전히 중지하세요.</string>
+    <string name="linux_runtime_checking">root 및 마운트 지원 확인 중…</string>
+    <string name="linux_runtime_unavailable">Chroot를 사용할 수 없습니다. root 권한, 마운트 네임스페이스, chroot 및 바인드 마운트가 필요합니다.</string>
 </resources>
