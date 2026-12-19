@@ -292,8 +292,8 @@ internal fun PrimaryButton(
         modifier
             .fillMaxWidth()
             .frame(0.dp, Palette.accent, Palette.accent, radius = 14.dp)
-            .clickable(onClick = onClick)
-            .padding(vertical = 16.dp),
+            .padding(vertical = 16.dp)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(label, style = Mono.copy(color = Palette.background, fontSize = TextSize.Item, fontWeight = FontWeight.Bold))
