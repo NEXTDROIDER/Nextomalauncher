@@ -242,4 +242,9 @@
     <string name="licenses_use_digital_eye">papel de parede animado de daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">dígitos do papel de parede digital eye</string>
     <string name="linux_runtime_title">Ambiente de execução do Linux</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Pare o Linux completamente antes de mudar o modo de execução.</string>
+    <string name="linux_runtime_checking">a verificar o suporte de root e montagem…</string>
+    <string name="linux_runtime_unavailable">O Chroot não está disponível: são necessários acesso root, namespaces de montagem, chroot e montagens bind.</string>
 </resources>
