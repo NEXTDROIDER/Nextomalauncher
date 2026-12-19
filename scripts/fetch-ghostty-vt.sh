@@ -5,7 +5,8 @@
 # (HostNative). Without it the app builds without the built-in terminal and its tests are skipped.
 # Needs the Android NDK (NDK_VERSION in scripts/fetch-proot.sh) and git. Zig is downloaded into build/zig;
 # Zig itself fetches the library's five dependencies, pinned by content hash in ghostty's build.zig.zon.
-# HOST=0 skips the host build (release builds don't need it).
+# HOST=0 skips the host build (release builds don't need it). The host archive targets generic x86_64,
+# not the runner CPU, so CI JVM tests never execute instructions unavailable on another runner.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -66,7 +67,7 @@ build() {
 }
 
 build "aarch64-linux-android.$API" "$WORK/android"
-[ "${HOST:-1}" = 0 ] || build "" "$WORK/host"
+[ "${HOST:-1}" = 0 ] || build "x86_64-linux" "$WORK/host"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/arm64-v8a"
