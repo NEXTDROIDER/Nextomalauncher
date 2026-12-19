@@ -237,4 +237,11 @@
     <string name="licenses_use_digital_eye">animierter hintergrund von daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">ziffern im hintergrund digital eye</string>
     <string name="linux_runtime_title">Linux-Laufzeitumgebung</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Beende Linux vollständig, bevor du den Laufzeitmodus wechselst.</string>
+    <string name="linux_runtime_checking">Root- und Mount-Unterstützung wird geprüft…</string>
+    <string name="linux_runtime_unavailable">Chroot ist nicht verfügbar: Root-Zugriff, Mount-Namespaces, chroot und Bind-Mounts sind erforderlich.</string>
 </resources>
+
