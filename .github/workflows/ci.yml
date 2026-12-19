@@ -35,9 +35,11 @@ jobs:
         id: prebuilt
         shell: bash
         run: |
+          ghostty_source="$(sha256sum scripts/fetch-ghostty-vt.sh | cut -d' ' -f1)"
           if [ -f .github/libs/proot/libproot.so ] &&
              [ -f .github/libs/ghostty-vt/arm64-v8a/libghostty-vt.a ] &&
              [ -f .github/libs/ghostty-vt/host/libghostty-vt.a ] &&
+             [ "$(cat .github/libs/ghostty-vt/.source 2>/dev/null || true)" = "$ghostty_source" ] &&
              [ -f .github/libs/sherpa/sherpa-onnx.aar ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
