@@ -63,7 +63,7 @@ class Proot(
         val available = runCatching {
             if (!rootfs.isDirectory || !File(rootfs, "usr/bin/setpriv").canExecute()) return@runCatching false
             if ((!source.isDirectory && !source.mkdirs()) || (!target.isDirectory && !target.mkdirs())) return@runCatching false
-            val mountProbe = "mount --make-rprivate / && mount -o bind " +
+            val mountProbe = "chroot " + shellQuote(rootfs.canonicalPath) + " /usr/bin/mount --make-rprivate / && mount -o bind " +
                 shellQuote(source.canonicalPath) + " " + shellQuote(target.canonicalPath) +
                 " && umount " + shellQuote(target.canonicalPath)
             val rootProbe = "test \"$(id -u)\" = 0 && command -v unshare >/dev/null && command -v chroot >/dev/null && command -v mount >/dev/null && unshare -m /system/bin/sh -c " + shellQuote(mountProbe)
@@ -396,7 +396,7 @@ class Proot(
             listOf("/usr/bin/setpriv", "--bounding-set=-all", "--no-new-privs", "/usr/bin/env", "-i") + environment + listOf("/bin/sh", "-c", script)
         ).joinToString(" ") { shellQuote(it) }
         val body = buildString {
-            append("set -eu; mount --make-rprivate /; ")
+            append("set -eu; chroot ").append(shellQuote(root.path)).append(" /usr/bin/mount --make-rprivate /; ")
             mountCommands.forEach { append(it).append("; ") }
             append("trap ").append(shellQuote(unmountCommands.joinToString("; "))).append(" EXIT; ")
             append("set +e; chroot ").append(shellQuote(root.path)).append(" ").append(guestCommand).append("; guest_status=\$?; set -e; ")
