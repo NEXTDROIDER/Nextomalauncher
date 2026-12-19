@@ -242,4 +242,11 @@
     <string name="licenses_use_digital_eye">fondo animado de daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">dígitos del fondo digital eye</string>
     <string name="linux_runtime_title">entorno de ejecución de Linux</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Detén Linux por completo antes de cambiar el modo de ejecución.</string>
+    <string name="linux_runtime_checking">Comprobando el soporte de root y montaje…</string>
+    <string name="linux_runtime_unavailable">Chroot no está disponible: se requieren acceso root, espacios de nombres de montaje, chroot y montajes bind.</string>
 </resources>
+
