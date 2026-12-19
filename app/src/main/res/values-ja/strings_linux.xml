@@ -231,4 +231,9 @@
     <string name="licenses_use_digital_eye">daniil43ru 作のアニメーション壁紙</string>
     <string name="licenses_use_jetbrains_mono">壁紙 digital eye の数字</string>
     <string name="linux_runtime_title">Linux 実行環境</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">実行モードを切り替える前に、Linux を完全に停止してください。</string>
+    <string name="linux_runtime_checking">root とマウントの対応状況を確認中…</string>
+    <string name="linux_runtime_unavailable">Chroot は利用できません。root アクセス、マウント名前空間、chroot、バインドマウントが必要です。</string>
 </resources>
