@@ -194,7 +194,7 @@ class Bootstrap(
     suspend fun run() =
         withContext(Dispatchers.IO) {
             try {
-                report(Stage.Configure, "Проверка и исправление прав данных приложения")
+                _state.value = LinuxState.Installing(Stage.Configure, "Проверка и исправление прав данных приложения", null, log.toList())
                 repairAppDataOwnership()
                 when {
                     journal.setupComplete -> update()
@@ -250,7 +250,7 @@ class Bootstrap(
 
     suspend fun install(picked: List<Agent>) {
         withContext(Dispatchers.IO) {
-            report(Stage.Configure, "Проверка и исправление прав данных приложения")
+            _state.value = LinuxState.Installing(Stage.Configure, "Проверка и исправление прав данных приложения", null, log.toList())
             repairAppDataOwnership()
             choose(picked)
         }
