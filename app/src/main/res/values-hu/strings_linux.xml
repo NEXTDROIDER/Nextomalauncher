@@ -221,4 +221,11 @@
     <string name="licenses_use_digital_eye">animált háttérkép, készítette: daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">számjegyek a digital eye háttérképen</string>
     <string name="linux_runtime_title">Linux-futtatókörnyezet</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">A futtatási mód váltása előtt állítsd le teljesen a Linuxot.</string>
+    <string name="linux_runtime_checking">A root- és csatolási támogatás ellenőrzése…</string>
+    <string name="linux_runtime_unavailable">A Chroot nem érhető el: root hozzáférés, csatolási névterek, chroot és bind csatolások szükségesek.</string>
 </resources>
+
