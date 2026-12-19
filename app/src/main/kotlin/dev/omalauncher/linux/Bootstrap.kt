@@ -129,7 +129,8 @@ class Bootstrap(
     val updates = _updates.asStateFlow()
 
     private val log = OutputTail(200)
-    private val journal = StepJournal(File(proot.filesDir, "rootfs-steps.json"))
+    // Load only after the preflight has repaired stale Android app-data ownership.
+    private val journal by lazy { StepJournal(File(proot.filesDir, "rootfs-steps.json")) }
 
     private val choiceFile get() = File(proot.filesDir, "setup-agents")
 
@@ -193,6 +194,8 @@ class Bootstrap(
     suspend fun run() =
         withContext(Dispatchers.IO) {
             try {
+                report(Stage.Configure, "Проверка и исправление прав данных приложения")
+                repairAppDataOwnership()
                 when {
                     journal.setupComplete -> update()
                     !choiceFile.exists() -> {
@@ -246,7 +249,11 @@ class Bootstrap(
     }
 
     suspend fun install(picked: List<Agent>) {
-        choose(picked)
+        withContext(Dispatchers.IO) {
+            report(Stage.Configure, "Проверка и исправление прав данных приложения")
+            repairAppDataOwnership()
+            choose(picked)
+        }
         run()
     }
 
@@ -383,6 +390,27 @@ class Bootstrap(
             throw e
         }
         tarball.delete()
+    }
+
+    /**
+     * Android can leave the package data directory owned by the previous appId after
+     * an update/reinstall. Repair it as root before touching setup-agents or the journal.
+     */
+    private fun repairAppDataOwnership() {
+        val uid = android.os.Process.myUid()
+        val gid = android.system.Os.getgid()
+        val path = shellQuote(context.dataDir.canonicalPath)
+        val command =
+            "chown -R $uid:$gid $path && " +
+                "(restorecon -RF $path >/dev/null 2>&1 || true) && " +
+                "test \"\$(stat -c %u $path)\" = $uid"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Не удалось исправить права данных OmaRootLauncher: $output")
+        }
+        Log.i(TAG, "app data ownership verified: uid=$uid gid=$gid path=${context.dataDir}")
     }
 
     /** Creates the external rootfs location with app ownership so the installer can safely stream files into it. */
