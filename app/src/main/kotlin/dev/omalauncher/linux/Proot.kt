@@ -80,10 +80,10 @@ class Proot(
     }
 
     fun selectRuntimeMode(mode: RuntimeMode): Boolean {
-        if (!stopped) return false
-        if (mode == RuntimeMode.CHROOT && !(chrootCapabilityChecked && chrootCapabilityAvailable)) return false
-        runtimeMode = mode
-        prefs.edit { putString(RUNTIME_MODE, mode.name) }
+        if (!stopped || mode != RuntimeMode.CHROOT) return false
+        if (!(chrootCapabilityChecked && chrootCapabilityAvailable)) return false
+        runtimeMode = RuntimeMode.CHROOT
+        prefs.edit { putString(RUNTIME_MODE, RuntimeMode.CHROOT.name) }
         return true
     }
 
