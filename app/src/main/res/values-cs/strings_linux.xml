@@ -231,4 +231,11 @@
     <string name="licenses_use_digital_eye">animovaná tapeta, autor: daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">číslice v tapetě digital eye</string>
     <string name="linux_runtime_title">Běhové prostředí Linuxu</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Před přepnutím režimu běhu Linux úplně zastavte.</string>
+    <string name="linux_runtime_checking">Kontroluje se podpora root a připojování…</string>
+    <string name="linux_runtime_unavailable">Chroot není dostupný: je vyžadován root, jmenné prostory připojení, chroot a bind mounty.</string>
 </resources>
+
