@@ -153,6 +153,9 @@ class Bootstrap(
                 checkForks()
             },
             Step("machine-id-1", Stage.Configure, R.string.linux_step_configure, network = false) { writeMachineId() },
+            // Keep the extracted tree writable by the app while host-side configuration is being written.
+            // chroot setup commands still run as root; switch ownership only after all direct host writes finish.
+            Step("rootfs-owner-1", Stage.Configure, R.string.linux_step_configure, network = false) { setRootfsOwnershipAsRoot() },
             Step("keyring-1", Stage.Configure, R.string.linux_step_keyring, network = false) {
                 guest("pacman-key --init && pacman-key --populate archlinuxarm")
             },
@@ -371,8 +374,10 @@ class Bootstrap(
 
     private fun installRootfs() {
         check(!journal.setupComplete) { "refusing to replace a set-up system" }
+        // prepareRootfsDirectory() removes stale contents as root and recreates an app-writable
+        // mount point. Do not delete that directory from the app process: /data/local/tmp is
+        // not writable by the app, so it cannot recreate the directory after deleting it.
         prepareRootfsDirectory()
-        LauncherData.deleteTree(proot.rootfs)
         val tarball =
             try {
                 obtainTarball()
@@ -383,7 +388,7 @@ class Bootstrap(
             extract(tarball)
         } catch (e: Exception) {
             if (e is NoRetry || e is CancellationException || e.outOfSpace()) {
-                runCatching { LauncherData.deleteTree(proot.rootfs) }
+                runCatching { deleteRootfsAsRoot() }
                 throw if (e is NoRetry || e is CancellationException) e else outOfSpace(e)
             }
             if (tarball.parentFile == context.cacheDir) tarball.delete()
@@ -519,10 +524,12 @@ class Bootstrap(
     private fun extract(tarball: File) {
         report(Stage.Extract, text(R.string.linux_step_extract_start), 0f)
         val root = proot.rootfs
+        // prepareRootfsDirectory() has already created this directory with the app UID.
+        // Deleting it here and calling mkdirs() below fails: the app cannot create entries
+        // directly in /data/local/tmp on Android.
         prepareRootfsDirectory()
-        LauncherData.deleteTree(root)
         requireSpace(SYSTEM_SPACE)
-        root.mkdirs()
+        check(root.isDirectory) { "OmaRootLauncher rootfs directory was not created" }
         journal.reset()
         provisioner.forgetAll()
         val total = tarball.length()
@@ -556,11 +563,16 @@ class Bootstrap(
                 }
             }
         }
-        // The tar archive is extracted by the Android app UID, so every file otherwise belongs
-        // to that UID. chroot tools such as pacman-key/gpg require root-owned system files and
-        // reject a foreign-owned GNUPG home with "Permission denied".
-        val rootPath = root.canonicalPath
-        val command = "chown -R 0:0 " + shellQuote(rootPath) + " && chmod 0755 " + shellQuote(rootPath)
+        // Ownership is switched to root by the journaled rootfs-owner step, after configure()
+        // and writeMachineId() have finished their host-side writes.
+    }
+
+    /** chroot tools such as pacman-key/gpg require root-owned system files. */
+    private fun setRootfsOwnershipAsRoot() {
+        val rootPath = proot.rootfs.canonicalPath
+        check(rootPath == "/data/local/tmp/omachroot") { "Unexpected Arch rootfs path: $rootPath" }
+        val quoted = shellQuote(rootPath)
+        val command = "chown -R 0:0 $quoted && chmod 0755 $quoted"
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         if (!process.waitFor(10, TimeUnit.MINUTES) || process.exitValue() != 0) {
