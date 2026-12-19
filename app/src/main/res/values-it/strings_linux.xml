@@ -240,4 +240,12 @@
     <string name="linux_app_uninstall_failed">impossibile disinstallare %1$s</string>
     <string name="licenses_use_digital_eye">sfondo animato di daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">cifre dello sfondo digital eye</string>
+    <string name="linux_runtime_title">Ambiente di esecuzione Linux</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Arresta completamente Linux prima di cambiare modalità di esecuzione.</string>
+    <string name="linux_runtime_checking">Verifica del supporto root e mount…</string>
+    <string name="linux_runtime_unavailable">Chroot non è disponibile: sono necessari accesso root, namespace di mount, chroot e bind mount.</string>
 </resources>
+

@@ -230,4 +230,11 @@
     <string name="linux_app_uninstall_failed">無法解除安裝 %1$s</string>
     <string name="licenses_use_digital_eye">動態桌布，作者 daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">digital eye 桌布中的數字</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">切換執行環境模式前，請先完全停止 Linux。</string>
+    <string name="linux_runtime_checking">正在檢查 root 與掛載支援…</string>
+    <string name="linux_runtime_unavailable">無法使用 Chroot：需要 root 權限、掛載命名空間、chroot 與 bind mount。</string>
 </resources>
+

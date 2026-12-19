@@ -307,4 +307,12 @@
     <string name="linux_app_uninstall_failed">تعذر إلغاء تثبيت ⁨%1$s⁩</string>
     <string name="licenses_use_digital_eye">خلفية متحركة من daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">الأرقام في خلفية digital eye</string>
+    <string name="linux_runtime_title">بيئة تشغيل لينكس</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">أوقف Linux تمامًا قبل تبديل وضع التشغيل.</string>
+    <string name="linux_runtime_checking">جارٍ التحقق من دعم root والتحميل…</string>
+    <string name="linux_runtime_unavailable">Chroot غير متاح: يلزم توفر صلاحيات root ومساحات أسماء التحميل وchroot وعمليات bind mount.</string>
 </resources>
+

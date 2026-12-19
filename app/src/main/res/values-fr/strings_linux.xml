@@ -240,4 +240,12 @@
     <string name="linux_app_uninstall_failed">impossible de désinstaller %1$s</string>
     <string name="licenses_use_digital_eye">fond d\'écran animé de daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">chiffres du fond d\'écran digital eye</string>
+    <string name="linux_runtime_title">Environnement d’exécution Linux</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Arrêtez complètement Linux avant de changer de mode d’exécution.</string>
+    <string name="linux_runtime_checking">Vérification de la prise en charge de root et des montages…</string>
+    <string name="linux_runtime_unavailable">Chroot est indisponible : l’accès root, les espaces de noms de montage, chroot et les montages bind sont requis.</string>
 </resources>
+
