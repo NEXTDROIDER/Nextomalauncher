@@ -107,6 +107,16 @@ jobs:
       - name: Build and lint
         run: ./gradlew :app:assembleFossDebug :app:lintFossDebug :app:lintPlayDebug
 
+      # Publish the APK produced by assembleFossDebug for easy download from Actions.
+      - name: Upload Foss Debug APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nextomalauncher-fossDebug-apk
+          path: app/build/outputs/apk/foss/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
       # Keep both test and Android Lint reports so every lint error can be diagnosed.
       - name: Upload test and lint reports
         if: failure()
