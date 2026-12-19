@@ -391,14 +391,23 @@ class Runtime(
 
     private suspend fun withService(work: suspend () -> Unit) {
         setService(true)
-        withContext(Dispatchers.IO) {
-            if (!prepared) {
-                proot.prepare()
-                prepared = true
+        try {
+            withContext(Dispatchers.IO) {
+                if (!prepared) {
+                    proot.prepare()
+                    prepared = true
+                }
             }
+            work()
+            if (bootstrap.isInstalled) onLinuxReady() else setService(false)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            setService(false)
+            throw e
+        } catch (e: Throwable) {
+            bootstrap.failBeforeSetup(e)
+            setService(false)
+            Log.e(TAG, "Linux install could not start", e)
         }
-        work()
-        if (bootstrap.isInstalled) onLinuxReady() else setService(false)
     }
 
     fun stopLinux() {
