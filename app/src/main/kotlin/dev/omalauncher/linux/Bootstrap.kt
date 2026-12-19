@@ -382,7 +382,7 @@ class Bootstrap(
     /** Creates the external rootfs location with app ownership so the installer can safely stream files into it. */
     private fun prepareRootfsDirectory() {
         val uid = android.os.Process.myUid()
-        val gid = android.os.Process.myGid()
+        val gid = android.system.Os.getgid()
         val command = "rm -rf /data/local/tmp/omachroot && mkdir -p /data/local/tmp/omachroot && chown $uid:$gid /data/local/tmp/omachroot && chmod 0700 /data/local/tmp/omachroot"
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
