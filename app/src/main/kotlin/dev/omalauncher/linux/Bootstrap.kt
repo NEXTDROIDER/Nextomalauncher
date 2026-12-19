@@ -123,7 +123,7 @@ class Bootstrap(
 
     val isInstalled get() = _state.value == LinuxState.Installed
 
-    val wanted get() = journal.setupComplete || choiceFile.exists()
+    val wanted get() = File(proot.filesDir, "rootfs-steps.json").exists() || choiceFile.exists()
 
     private val _updates = MutableStateFlow<JobState>(JobState.Idle)
     val updates = _updates.asStateFlow()
