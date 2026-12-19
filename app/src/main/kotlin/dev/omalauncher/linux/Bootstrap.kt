@@ -240,6 +240,11 @@ class Bootstrap(
         if (cancelled) throw CancellationException("cancelled")
     }
 
+    fun failBeforeSetup(error: Throwable) {
+        Log.e(TAG, "Linux preparation failed before setup", error)
+        _state.value = LinuxState.Failed(Stage.Configure, error.message ?: error.javaClass.simpleName, log.toList())
+    }
+
     suspend fun install(picked: List<Agent>) {
         choose(picked)
         run()
