@@ -353,7 +353,7 @@ class Proot(
         if (!chrootAvailable()) throw java.io.IOException("Chroot requirements are unavailable")
         val root = rootfs.canonicalFile
         val data = filesDir.canonicalFile
-        if (!root.isDirectory || !root.path.startsWith(data.path + File.separator)) {
+        if (!root.isDirectory || root.path != "/data/local/tmp/omachroot") {
             throw java.io.IOException("Linux rootfs path is not OmaRootLauncher managed")
         }
 
