@@ -35,10 +35,10 @@ jobs:
         id: prebuilt
         shell: bash
         run: |
-          if [ -f .github/workflows/libs/proot/libproot.so ] &&
-             [ -f .github/workflows/libs/ghostty-vt/arm64-v8a/libghostty-vt.a ] &&
-             [ -f .github/workflows/libs/ghostty-vt/host/libghostty-vt.a ] &&
-             [ -f .github/workflows/libs/sherpa/sherpa-onnx.aar ]; then
+          if [ -f .github/libs/proot/libproot.so ] &&
+             [ -f .github/libs/ghostty-vt/arm64-v8a/libghostty-vt.a ] &&
+             [ -f .github/libs/ghostty-vt/host/libghostty-vt.a ] &&
+             [ -f .github/libs/sherpa/sherpa-onnx.aar ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
@@ -71,11 +71,11 @@ jobs:
           TARGET_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
         run: |
           set -euo pipefail
-          mkdir -p .github/workflows/libs/{proot,ghostty-vt,sherpa}
-          cp -a app/src/main/jniLibs/arm64-v8a/. .github/workflows/libs/proot/
-          cp -a app/src/main/cpp/ghostty-vt/. .github/workflows/libs/ghostty-vt/
-          cp -a app/libs/. .github/workflows/libs/sherpa/
-          git add -f .github/workflows/libs
+          mkdir -p .github/libs/{proot,ghostty-vt,sherpa}
+          cp -a app/src/main/jniLibs/arm64-v8a/. .github/libs/proot/
+          cp -a app/src/main/cpp/ghostty-vt/. .github/libs/ghostty-vt/
+          cp -a app/libs/. .github/libs/sherpa/
+          git add -f .github/libs
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Add automatically built native libraries"
@@ -90,9 +90,9 @@ jobs:
         if: steps.prebuilt.outputs.available == 'true'
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/cpp/ghostty-vt app/libs
-          cp -a .github/workflows/libs/proot/. app/src/main/jniLibs/arm64-v8a/
-          cp -a .github/workflows/libs/ghostty-vt/. app/src/main/cpp/ghostty-vt/
-          cp -a .github/workflows/libs/sherpa/. app/libs/
+          cp -a .github/libs/proot/. app/src/main/jniLibs/arm64-v8a/
+          cp -a .github/libs/ghostty-vt/. app/src/main/cpp/ghostty-vt/
+          cp -a .github/libs/sherpa/. app/libs/
 
       - name: Test
         run: ./gradlew :owl:test :app:testFossDebugUnitTest :owl:owlJar
