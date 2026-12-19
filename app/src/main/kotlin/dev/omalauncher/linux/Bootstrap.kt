@@ -512,6 +512,17 @@ class Bootstrap(
                 }
             }
         }
+        // The tar archive is extracted by the Android app UID, so every file otherwise belongs
+        // to that UID. chroot tools such as pacman-key/gpg require root-owned system files and
+        // reject a foreign-owned GNUPG home with "Permission denied".
+        val rootPath = root.canonicalPath
+        val command = "chown -R 0:0 " + shellQuote(rootPath) + " && chmod 0755 " + shellQuote(rootPath)
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(10, TimeUnit.MINUTES) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Cannot set Arch rootfs ownership: $output")
+        }
     }
 
     private fun skipEntry(name: String) =
