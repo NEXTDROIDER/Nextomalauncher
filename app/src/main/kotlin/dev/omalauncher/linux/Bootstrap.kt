@@ -358,6 +358,7 @@ class Bootstrap(
 
     private fun installRootfs() {
         check(!journal.setupComplete) { "refusing to replace a set-up system" }
+        prepareRootfsDirectory()
         LauncherData.deleteTree(proot.rootfs)
         val tarball =
             try {
@@ -378,8 +379,20 @@ class Bootstrap(
         tarball.delete()
     }
 
+    /** Creates the external rootfs location with app ownership so the installer can safely stream files into it. */
+    private fun prepareRootfsDirectory() {
+        val uid = android.os.Process.myUid()
+        val gid = android.os.Process.myGid()
+        val command = "mkdir -p /data/local/tmp/omachroot && chown $uid:$gid /data/local/tmp/omachroot && chmod 0700 /data/local/tmp/omachroot"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            throw IOException("Cannot prepare OmaRootLauncher rootfs: $output")
+        }
+    }
+
     private fun requireSpace(bytes: Long) {
-        val free = proot.filesDir.usableSpace
+        val free = File("/data/local/tmp").usableSpace
         if (free < bytes) {
             throw NoRetry(text(R.string.linux_error_no_space, gigabytes(bytes), gigabytes(free)))
         }
@@ -456,6 +469,7 @@ class Bootstrap(
     private fun extract(tarball: File) {
         report(Stage.Extract, text(R.string.linux_step_extract_start), 0f)
         val root = proot.rootfs
+        prepareRootfsDirectory()
         LauncherData.deleteTree(root)
         requireSpace(SYSTEM_SPACE)
         root.mkdirs()
