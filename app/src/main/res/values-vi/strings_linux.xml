@@ -246,4 +246,9 @@
     <string name="licenses_use_digital_eye">hình nền động của daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">chữ số trong hình nền digital eye</string>
     <string name="linux_runtime_title">Môi trường chạy Linux</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Hãy dừng Linux hoàn toàn trước khi chuyển chế độ chạy.</string>
+    <string name="linux_runtime_checking">đang kiểm tra hỗ trợ root và mount…</string>
+    <string name="linux_runtime_unavailable">Không thể dùng Chroot: cần quyền root, mount namespace, chroot và bind mount.</string>
 </resources>
