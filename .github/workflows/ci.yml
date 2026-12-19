@@ -47,6 +47,8 @@ jobs:
       - name: Install native build tools
         if: steps.prebuilt.outputs.available != 'true'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
           ndk=$(sed -n 's/^NDK_VERSION=//p' scripts/fetch-proot.sh)
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" >/dev/null
           cmake=$(sed -n 's/^CMAKE_VERSION=//p' scripts/fetch-sherpa.sh)
