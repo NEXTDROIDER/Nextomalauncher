@@ -19,7 +19,7 @@ class Proot(
 ) {
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     val filesDir: File = context.filesDir
-    val rootfs = File(filesDir, "arch")
+    val rootfs = File("/data/local/tmp/omachroot")
     val tmpDir = File(filesDir, "tmp")
 
     val runtimeDir = File(filesDir, "xdg")
@@ -47,7 +47,7 @@ class Proot(
     enum class RuntimeMode { PROOT, CHROOT }
 
     var runtimeMode by mutableStateOf(
-        runCatching { RuntimeMode.valueOf(prefs.getString(RUNTIME_MODE, RuntimeMode.PROOT.name)!!) }
+        runCatching { RuntimeMode.valueOf(prefs.getString(RUNTIME_MODE, RuntimeMode.CHROOT.name)!!) }
             .getOrDefault(RuntimeMode.PROOT),
     )
         private set
@@ -354,7 +354,7 @@ class Proot(
         val root = rootfs.canonicalFile
         val data = filesDir.canonicalFile
         if (!root.isDirectory || !root.path.startsWith(data.path + File.separator)) {
-            throw java.io.IOException("Linux rootfs is not inside the app data directory")
+            throw java.io.IOException("Linux rootfs path is not OmaRootLauncher managed")
         }
 
         val mounts = buildList {
