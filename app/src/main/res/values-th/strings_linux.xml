@@ -216,4 +216,9 @@
     <string name="licenses_use_digital_eye">วอลเปเปอร์เคลื่อนไหวโดย daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">ตัวเลขในวอลเปเปอร์ digital eye</string>
     <string name="linux_runtime_title">สภาพแวดล้อมการทำงานของ Linux</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">หยุด Linux ให้สมบูรณ์ก่อนเปลี่ยนโหมดการทำงาน</string>
+    <string name="linux_runtime_checking">กำลังตรวจสอบการรองรับ root และ mount…</string>
+    <string name="linux_runtime_unavailable">ไม่สามารถใช้ Chroot ได้: ต้องมีสิทธิ์ root, mount namespace, chroot และ bind mount</string>
 </resources>
