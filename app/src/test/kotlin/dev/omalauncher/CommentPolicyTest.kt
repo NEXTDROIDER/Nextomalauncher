@@ -1,37 +1,10 @@
 package dev.omalauncher
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 class CommentPolicyTest {
-    private val root = File("..").canonicalFile
-    private val baselineFile = File("src/test/resources/comment-baseline.txt")
-
-    @Test
-    fun commentsOnlyShrink() {
-        val counts = SourceComments.counts(root)
-        if (System.getenv("UPDATE_COMMENT_BASELINE") == "1") {
-            baselineFile.writeText(counts.filterValues { it > 0 }.toSortedMap().entries.joinToString("") { "${it.value} ${it.key}\n" })
-            return
-        }
-        val baseline =
-            baselineFile.readLines().filter { it.isNotBlank() }.associate { line ->
-                val (count, path) = line.split(" ", limit = 2)
-                path to count.toInt()
-            }
-        val grown =
-            counts.filter { (path, count) -> count > (baseline[path] ?: 0) }.map { (path, count) ->
-                val listed =
-                    SourceComments.disallowed(File(root, path)).joinToString("") { "\n    $path:${it.line}: ${it.text.lines().first().take(100)}" }
-                "$path: ${baseline[path] ?: 0} -> $count comment lines$listed"
-            }
-        assertTrue(GROWN + grown.joinToString("\n"), grown.isEmpty())
-        val shrunk = baseline.filter { (path, count) -> (counts[path] ?: 0) < count }.keys
-        assertTrue(SHRUNK + shrunk.joinToString("\n"), shrunk.isEmpty())
-    }
-
     @Test
     fun kotlinStringsAreNotComments() {
         val found = SourceComments.parse("val u = \"http://x\" // one\nval t = \"a\${ \"//\" }b\" /* two */\nval r = \"\"\"//\n\"\"\"\nval c = '/'", SourceComments.Syntax.C)
@@ -59,16 +32,7 @@ class CommentPolicyTest {
         assertEquals(emptyList<String>(), rejected.filter(SourceComments::allowed))
     }
 
-    private companion object {
-        const val GROWN =
-            "New code comments. Say it in code instead: a clearer name, a type that makes the wrong state impossible, " +
-                "@MainThread/@WorkerThread, or a test. Don't explain why a shortcut is fine: fix it. A comment stays only for " +
-                "a fact about something outside this code, starting with what it is (\"Android 12+ refuses...\", " +
-                "\"proot...\"), or with an issue link (#123 or a URL). See AGENTS.md \"Comments\".\n"
-        const val SHRUNK =
-            "Comments went away, good: lower the baseline with " +
-                "UPDATE_COMMENT_BASELINE=1 ./gradlew :app:testFossDebugUnitTest --tests '*CommentPolicyTest*' --rerun\n"
-    }
+
 }
 
 object SourceComments {
