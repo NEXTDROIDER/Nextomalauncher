@@ -124,11 +124,28 @@ class Proot(
      */
     private val cjkFont = File("/system/fonts/NotoSansCJK-Regular.ttc")
 
+    /**
+     * Explicit host paths for guest tools. Do not bind filesDir itself: it contains the rootfs,
+     * and binding it below the rootfs would expose the rootfs recursively.
+     *
+     * These are app-owned data directories only. Shared storage is exposed separately through
+     * /host/android (and the traditional /sdcard path).
+     */
+    private val hostBinds =
+        listOf(
+            "/host/omalauncher/home" to LauncherData.homeDir(context),
+            "/host/omalauncher/themes" to LauncherData.userThemesDir(context),
+            "/host/omalauncher/backgrounds" to LauncherData.userBackgroundsDir(context),
+            "/host/omalauncher/widgets" to LauncherData.widgetsDir(context),
+            "/host/omalauncher/style" to LauncherData.styleDir(context),
+            "/host/omalauncher/omarchy" to LauncherData.omarchyDir(context),
+        ) + if (PhoneStorage.supported()) listOf("/host/android" to PhoneStorage.root) else emptyList()
+
     private val fixedBinds = listOf("/tmp" to tmpDir, "/dev/shm" to tmpDir, GUEST_RUNTIME_DIR to runtimeDir) + dataBinds
 
     private val storageBinds = if (PhoneStorage.supported()) listOf(PhoneStorage.GUEST to PhoneStorage.root) else emptyList()
 
-    private val binds = fixedBinds + storageBinds
+    private val binds = fixedBinds + storageBinds + hostBinds
 
     /** Android's CJK font is the one file bound: the rootfs has only its empty stand-in, which the built-in terminal failed to read as a font. */
     fun hostFile(guestPath: String): File {
@@ -168,7 +185,7 @@ class Proot(
         runtimeDir.mkdirs()
         // proot skips a bind whose host directory is missing, and the guest would then write into the rootfs.
         // The empty mount points make the bound directories show up in listings of their parents.
-        for ((guest, host) in dataBinds) {
+        for ((guest, host) in dataBinds + hostBinds) {
             host.mkdirs()
             if (rootfs.isDirectory) File(rootfs, guest.removePrefix("/")).mkdirs()
         }
