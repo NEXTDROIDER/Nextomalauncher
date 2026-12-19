@@ -383,7 +383,7 @@ class Bootstrap(
     private fun prepareRootfsDirectory() {
         val uid = android.os.Process.myUid()
         val gid = android.os.Process.myGid()
-        val command = "mkdir -p /data/local/tmp/omachroot && chown $uid:$gid /data/local/tmp/omachroot && chmod 0700 /data/local/tmp/omachroot"
+        val command = "rm -rf /data/local/tmp/omachroot && mkdir -p /data/local/tmp/omachroot && chown $uid:$gid /data/local/tmp/omachroot && chmod 0700 /data/local/tmp/omachroot"
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
