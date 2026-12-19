@@ -200,7 +200,7 @@ class Bootstrap(
                     journal.setupComplete -> update()
                     !choiceFile.exists() -> {
                         _state.value = LinuxState.NotInstalled
-                        if (proot.rootfs.exists()) runCatching { LauncherData.deleteTree(proot.rootfs) }.onFailure { Log.e(TAG, "leftover rootfs", it) }
+                        runCatching { deleteRootfsAsRoot() }.onFailure { Log.e(TAG, "leftover rootfs", it) }
                         return@withContext
                     }
                     else -> setup()
@@ -267,7 +267,7 @@ class Bootstrap(
             backlog = emptyList()
             pacman.lock.withLock {
                 try {
-                    LauncherData.deleteTree(proot.rootfs)
+                    deleteRootfsAsRoot()
                 } catch (e: Exception) {
                     Log.e(TAG, "rootfs not fully deleted", e)
                 }
@@ -411,6 +411,22 @@ class Bootstrap(
             throw IOException("Не удалось исправить права данных OmaRootLauncher: $output")
         }
         Log.i(TAG, "app data ownership verified: uid=$uid gid=$gid path=${context.dataDir}")
+    }
+
+    /** Deletes only the dedicated OmaRootLauncher rootfs; Android app UID cannot remove root-owned chroot files. */
+    private fun deleteRootfsAsRoot() {
+        val root = proot.rootfs.canonicalPath
+        if (root != "/data/local/tmp/omachroot") {
+            throw IOException("Refusing to delete unexpected rootfs path: $root")
+        }
+        val quoted = shellQuote(root)
+        val command = "rm -rf -- $quoted && test ! -e $quoted"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(2, TimeUnit.MINUTES) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Cannot delete OmaRootLauncher rootfs: $output")
+        }
     }
 
     /** Creates the external rootfs location with app ownership so the installer can safely stream files into it. */
