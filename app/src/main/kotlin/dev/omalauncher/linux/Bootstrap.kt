@@ -182,7 +182,8 @@ class Bootstrap(
                 return run()
             } catch (e: Exception) {
                 if (e is NoRetry || e is CancellationException) throw e
-                log.add(text(R.string.linux_log_retrying, "${e.message}", n + 2, NETWORK_TRIES))
+                Log.w(TAG, "step $id attempt ${n + 2}/$NETWORK_TRIES failed", e)
+                log.add(text(R.string.linux_log_retrying, "${e.javaClass.simpleName}: ${e.message}", n + 2, NETWORK_TRIES))
                 kotlinx.coroutines.delay(5_000L * (n + 1))
             }
         }
