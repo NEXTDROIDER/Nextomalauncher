@@ -99,7 +99,7 @@ object SourceComments {
         val git = ProcessBuilder("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").directory(root).start()
         val paths = git.inputStream.bufferedReader().readText().split('\u0000').filter { it.isNotEmpty() }
         check(git.waitFor() == 0) { "git ls-files failed in $root" }
-        return paths.filter { it.substringAfterLast('.', "") in extensions && File(root, it).isFile }
+        return paths.filter { !it.startsWith(".github/libs/") && it.substringAfterLast('.', "") in extensions && File(root, it).isFile }
     }
 
     fun parse(src: String, syntax: Syntax): List<Comment> {
