@@ -651,7 +651,7 @@ class Bootstrap(
         val parent = requested.parentFile?.canonicalFile
             ?: throw IOException("Invalid Arch symlink path: $linkPath")
         val canonicalLink = File(parent, requested.name).path
-        check(parent.toPath().startsWith(rootPath.toPath()) && parent != rootPath) {
+        check(parent.toPath().startsWith(rootPath.toPath())) {
             "Symlink path escapes Arch rootfs: $linkPath (root=${rootPath.path}, parent=${parent.path})"
         }
         val command = "ln -s -- " + shellQuote(target) + " " + shellQuote(canonicalLink)
