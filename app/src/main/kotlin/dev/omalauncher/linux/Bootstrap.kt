@@ -128,7 +128,7 @@ class Bootstrap(
     private val _updates = MutableStateFlow<JobState>(JobState.Idle)
     val updates = _updates.asStateFlow()
 
-    private val log = OutputTail(200)
+    private val log = OutputTail(2_000)
     // Load only after the preflight has repaired stale Android app-data ownership.
     private val journal by lazy { StepJournal(File(proot.filesDir, "rootfs-steps.json")) }
 
