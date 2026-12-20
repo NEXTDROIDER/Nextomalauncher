@@ -364,7 +364,7 @@ class Proot(
         // kernels/SELinux policies (and was the first failing mount on affected devices).
         // Keep those host binds for PROOT, but don't mount them in the CHROOT namespace.
         val chrootBinds = binds.filterNot { (guest, _) -> guest == "/tmp" || guest == "/dev/shm" }
-        val temporaryDirectories = listOf("/tmp", "/dev/shm")
+        val temporaryDirectories = listOf("/tmp")
 
         val mounts = buildList {
             add("/dev" to File("/dev"))
