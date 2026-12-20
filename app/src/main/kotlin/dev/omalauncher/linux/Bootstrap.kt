@@ -570,7 +570,7 @@ class Bootstrap(
                     entry.isSymbolicLink -> {
                         // Use the lexical destination path. canonicalPath would follow an
                         // existing link and could create this link at the wrong location.
-                        if (Files.exists(entryPath)) Files.delete(entryPath)
+                        Files.deleteIfExists(entryPath)
                         val linkPath = entryPath.toString()
                         val target = entry.linkName
                         // Absolute targets are interpreted inside chroot. Relative targets
