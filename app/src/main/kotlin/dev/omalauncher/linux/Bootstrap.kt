@@ -748,19 +748,32 @@ class Bootstrap(
      * forever (#105), and the next step, pacman-key, would hang without a word. Such a phone gets an error naming the cause.
      */
     private fun checkForks() {
-        val process = proot.process("echo forks | cat").start()
+        val testCommand = "echo forks | cat"
+        log.add("Process check command: $testCommand")
+        log.add("Android SDK: ${android.os.Build.VERSION.SDK_INT}")
+        log.add("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        log.add("Build fingerprint: ${android.os.Build.FINGERPRINT}")
+        log.add("Kernel: ${System.getProperty("os.version")}")
+        log.add("Runtime: ${proot.runtimeMode}")
+        log.add("Rootfs: ${proot.rootfs.canonicalPath}")
+        val process = proot.process(testCommand).start()
         val output = StringBuffer()
-        val reader = thread(isDaemon = true) { runCatching { process.inputStream.bufferedReader().forEachLine { output.appendLine(it) } } }
+        val reader = thread(isDaemon = true) {
+            runCatching { process.inputStream.bufferedReader().forEachLine { output.appendLine(it) } }
+        }
         if (process.waitFor(FORK_CHECK_SECONDS, TimeUnit.SECONDS)) {
             reader.join(1_000)
-            output.lines().forEach(log::add)
+            output.toString().lineSequence().filter { it.isNotBlank() }.forEach(log::add)
+            log.add("Process check exit code: ${process.exitValue()}")
             check(process.exitValue() == 0 && "forks" in output) { text(R.string.linux_error_cant_run, process.exitValue()) }
             return
         }
+        log.add("Process check timed out after $FORK_CHECK_SECONDS seconds")
+        log.add("Captured guest output: " + output.toString().ifBlank { "<empty>" })
         process.destroyForcibly()
-        // The guest shell is proot's tracee and outlives a killed proot.
+        // The guest shell may outlive the killed launcher process in CHROOT mode.
         proot.killAll()
-        log.add("a guest command that starts another one didn't finish in $FORK_CHECK_SECONDS s (kernel ${System.getProperty("os.version")})")
+        log.add("Guest processes terminated after timeout")
         error(text(R.string.linux_error_kernel))
     }
 
