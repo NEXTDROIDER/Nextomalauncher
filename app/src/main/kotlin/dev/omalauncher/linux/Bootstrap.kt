@@ -638,6 +638,9 @@ class Bootstrap(
             name.startsWith("boot/") ||
             name.startsWith("usr/lib/firmware/") ||
             name.startsWith("usr/lib/modules/") ||
+            // /dev is supplied by Android at runtime (PROOT bind or chroot bind mount).
+            // Never extract the archive's /dev directory or its contents into app storage.
+            name == "dev" ||
             name.startsWith("dev/")
 
     private fun configure() {
