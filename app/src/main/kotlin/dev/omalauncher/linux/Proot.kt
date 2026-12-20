@@ -359,13 +359,20 @@ class Proot(
             throw java.io.IOException("Linux rootfs path is not OmaRootLauncher managed")
         }
 
+        // In CHROOT, /tmp and /dev/shm live inside the rootfs. Binding the same
+        // app-private tmp directory onto both targets is rejected on some Android
+        // kernels/SELinux policies (and was the first failing mount on affected devices).
+        // Keep those host binds for PROOT, but don't mount them in the CHROOT namespace.
+        val chrootBinds = binds.filterNot { (guest, _) -> guest == "/tmp" || guest == "/dev/shm" }
+        val temporaryDirectories = listOf("/tmp", "/dev/shm")
+
         val mounts = buildList {
             add("/dev" to File("/dev"))
             add("/proc" to File("/proc"))
             addAll(procShim.binds.toList())
             add("/sys" to sysDir)
             add("/sys/devices/system/cpu" to File("/sys/devices/system/cpu"))
-            addAll(binds)
+            addAll(chrootBinds)
             if (cjkFont.isFile) add(GUEST_CJK_FONT to cjkFont)
         }.distinctBy { it.first }
 
@@ -380,6 +387,15 @@ class Proot(
             val canonicalTarget = target.canonicalFile
             if (!canonicalTarget.path.startsWith(root.path + File.separator)) throw java.io.IOException("Unsafe mount point: $guest")
             "mount -o bind " + shellQuote(host.canonicalPath) + " " + shellQuote(canonicalTarget.path)
+        }
+        // /tmp and /dev/shm are ordinary rootfs directories in CHROOT mode.
+        // They need the conventional sticky permissions, but no Android bind mount.
+        val temporaryDirectoryCommands = temporaryDirectories.map { guest ->
+            val target = File(root, guest.removePrefix("/"))
+            if (!target.isDirectory && !target.mkdirs()) {
+                throw java.io.IOException("Cannot create CHROOT temporary directory: $guest")
+            }
+            "chmod 1777 " + shellQuote(target.canonicalPath)
         }
         val unmountCommands = mounts.asReversed().map { (guest, _) ->
             "umount " + shellQuote(File(root, guest.removePrefix("/")).canonicalPath) + " 2>/dev/null || true"
@@ -417,6 +433,7 @@ class Proot(
         val body = buildString {
             append("set -eu; ")
             mountCommands.forEach { append(it).append("; ") }
+            temporaryDirectoryCommands.forEach { append(it).append("; ") }
             append("trap ").append(shellQuote(unmountCommands.joinToString("; "))).append(" EXIT; ")
             append("set +e; chroot ").append(shellQuote(root.path)).append(" ").append(guestCommand).append("; guest_status=\$?; set -e; ")
             append("find_guest_pids() { for p in /proc/[0-9]*; do if [ \"\$(readlink \"\$p/root\" 2>/dev/null || true)\" = ")
