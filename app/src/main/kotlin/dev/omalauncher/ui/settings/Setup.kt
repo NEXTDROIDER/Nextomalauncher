@@ -39,6 +39,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -424,17 +426,29 @@ private fun LogTail(
 ) {
     if (log.isEmpty()) return
     var expanded by remember(expandedByDefault) { mutableStateOf(expandedByDefault) }
+    val clipboard = LocalClipboardManager.current
     Column(
         Modifier
             .fillMaxWidth()
             .frame(1.dp, Palette.border, Palette.surface, radius = 10.dp)
-            .clickable { expanded = !expanded }
             .padding(12.dp),
     ) {
-        Row {
-            Label(stringResource(R.string.linux_output))
-            Spacer(Modifier.weight(1f))
-            BasicText(stringResource(if (expanded) R.string.linux_output_less else R.string.linux_output_more), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).clickable {
+                    clipboard.setText(AnnotatedString(log.joinToString("\n")))
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Label(stringResource(R.string.linux_output))
+                Spacer(Modifier.width(8.dp))
+                BasicText(stringResource(R.string.linux_output_copy), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small))
+            }
+            BasicText(
+                stringResource(if (expanded) R.string.linux_output_less else R.string.linux_output_more),
+                Modifier.clickable { expanded = !expanded },
+                style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small),
+            )
         }
         Spacer(Modifier.height(6.dp))
         for (line in log.takeLast(if (expanded) 40 else 3)) {
