@@ -546,8 +546,17 @@ class Bootstrap(
                 when {
                     entry.isDirectory -> file.mkdirs()
                     entry.isSymbolicLink -> {
+                        // Android may deny symlink creation from the app domain even when the
+                        // parent directory is app-owned. Create the link through KernelSU instead.
                         file.delete()
-                        Os.symlink(entry.linkName, file.path)
+                        val linkPath = file.canonicalPath
+                        val rootPath = root.canonicalPath
+                        check(linkPath.startsWith("$rootPath/")) { "Archive symlink escapes rootfs: $name" }
+                        val target = entry.linkName
+                        check(!target.startsWith("/") && target.split('/').none { it == ".." }) {
+                            "Unsafe symlink target in Arch archive: $name -> $target"
+                        }
+                        createRootSymlink(target, linkPath)
                     }
                     // Hard links aren't allowed in app storage; copy the target instead.
                     entry.isLink -> {
@@ -565,6 +574,19 @@ class Bootstrap(
         }
         // Ownership is switched to root by the journaled rootfs-owner step, after configure()
         // and writeMachineId() have finished their host-side writes.
+    }
+
+    /** Creates a validated link as root because Android may deny symlink(2) to the app UID. */
+    private fun createRootSymlink(target: String, linkPath: String) {
+        val rootPath = proot.rootfs.canonicalPath
+        check(linkPath.startsWith("$rootPath/")) { "Symlink path escapes Arch rootfs: $linkPath" }
+        val command = "ln -s -- " + shellQuote(target) + " " + shellQuote(linkPath)
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Cannot create Arch symlink $linkPath -> $target: $output")
+        }
     }
 
     /** chroot tools such as pacman-key/gpg require root-owned system files. */
