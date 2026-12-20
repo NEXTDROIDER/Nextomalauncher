@@ -559,12 +559,15 @@ class Bootstrap(
                 val file = entryPath.toFile()
                 val parent = file.parentFile
                 if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
-                    throw IOException("Cannot create directory for archive entry: $name")
+                    createArchiveDirectoryAsRoot(parent)
                 }
                 when {
                     entry.isDirectory -> {
                         if (!file.isDirectory && !file.mkdirs() && !file.isDirectory) {
-                            throw IOException("Cannot create directory from Arch archive: $name")
+                            // Android may deny mkdir(2) for this external location even after
+                            // the rootfs mount point was prepared. Fall back to su and return
+                            // ownership to the app for the later host-side configuration.
+                            createArchiveDirectoryAsRoot(file)
                         }
                     }
                     entry.isSymbolicLink -> {
@@ -604,6 +607,33 @@ class Bootstrap(
         }
         // Ownership is switched to root by the journaled rootfs-owner step, after configure()
         // and writeMachineId() have finished their host-side writes.
+    }
+
+    /**
+     * Fallback for archive directories when Android rejects File.mkdirs().
+     * The new directory is handed back to the app UID because configure() writes into /etc
+     * before the rootfs ownership-switch step.
+     */
+    private fun createArchiveDirectoryAsRoot(directory: File) {
+        val rootPath = proot.rootfs.canonicalPath
+        val path = directory.toPath().toAbsolutePath().normalize().toString()
+        check(rootPath == "/data/local/tmp/omachroot" && path.startsWith("$rootPath/")) {
+            "Refusing to create directory outside Arch rootfs: $path"
+        }
+        val uid = android.os.Process.myUid()
+        val gid = android.system.Os.getgid()
+        val quoted = shellQuote(path)
+        val command = "mkdir -p -- $quoted && chown $uid:$gid -- $quoted && chmod 0755 -- $quoted && test -d $quoted"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException(
+                "Cannot create Arch directory: $path " +
+                    "(exists=${directory.exists()}, isDirectory=${directory.isDirectory}, " +
+                    "parentWritable=${directory.parentFile?.canWrite()}): $output",
+            )
+        }
     }
 
     /** Creates a validated link as root because Android may deny symlink(2) to the app UID. */
