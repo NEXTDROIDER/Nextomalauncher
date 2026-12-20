@@ -197,6 +197,14 @@ class Bootstrap(
     suspend fun run() =
         withContext(Dispatchers.IO) {
             try {
+                // When the user presses "Try again" after an incomplete rootfs extraction,
+                // remove the partial tree as root first. rmdir is insufficient because the
+                // failed extraction may have created thousands of files; deleteRootfsAsRoot()
+                // validates the exact dedicated path before running rm -rf.
+                val previousState = _state.value
+                if (previousState is LinuxState.Failed && !journal.setupComplete && "rootfs" !in journal) {
+                    deleteRootfsAsRoot()
+                }
                 _state.value = LinuxState.Installing(Stage.Configure, "Проверка и исправление прав данных приложения", null, log.toList())
                 repairAppDataOwnership()
                 when {
@@ -541,23 +549,35 @@ class Bootstrap(
                 val entry = tar.nextEntry ?: break
                 val name = entry.name.removePrefix("./").trimEnd('/')
                 if (name.isEmpty() || skipEntry(name)) continue
-                val file = File(root, name)
-                file.parentFile?.mkdirs()
+                // Resolve archive names lexically, without canonicalPath: canonicalPath follows
+                // existing symlinks and can redirect a later archive entry to the link target.
+                val rootPath = root.toPath().toAbsolutePath().normalize()
+                val entryPath = rootPath.resolve(name).normalize()
+                check(entryPath.startsWith(rootPath) && entryPath != rootPath) {
+                    "Unsafe path in Arch archive: $name"
+                }
+                val file = entryPath.toFile()
+                val parent = file.parentFile
+                if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                    throw IOException("Cannot create directory for archive entry: $name")
+                }
                 when {
-                    entry.isDirectory -> file.mkdirs()
+                    entry.isDirectory -> {
+                        if (!file.isDirectory && !file.mkdirs() && !file.isDirectory) {
+                            throw IOException("Cannot create directory from Arch archive: $name")
+                        }
+                    }
                     entry.isSymbolicLink -> {
-                        // Android may deny symlink creation from the app domain even when the
-                        // parent directory is app-owned. Create the link through KernelSU instead.
-                        file.delete()
-                        val linkPath = file.canonicalPath
-                        val rootPath = root.canonicalPath
-                        check(linkPath.startsWith("$rootPath/")) { "Archive symlink escapes rootfs: $name" }
+                        // Use the lexical destination path. canonicalPath would follow an
+                        // existing link and could create this link at the wrong location.
+                        if (Files.exists(entryPath)) Files.delete(entryPath)
+                        val linkPath = entryPath.toString()
                         val target = entry.linkName
-                        // Absolute links are valid inside chroot. For relative links, ensure
-                        // lexical resolution cannot escape the extracted rootfs.
+                        // Absolute targets are interpreted inside chroot. Relative targets
+                        // must remain within the rootfs after lexical resolution.
                         if (!target.startsWith("/")) {
-                            val resolved = File(file.parentFile, target).normalize().canonicalPath
-                            check(resolved == rootPath || resolved.startsWith("$rootPath/")) {
+                            val resolvedTarget = entryPath.parent.resolve(target).normalize()
+                            check(resolvedTarget.startsWith(rootPath)) {
                                 "Unsafe symlink target in Arch archive: $name -> $target"
                             }
                         }
@@ -576,6 +596,11 @@ class Bootstrap(
                     report(Stage.Extract, context.resources.getQuantityString(R.plurals.linux_step_extracted, count, count), counter.count.toFloat() / total)
                 }
             }
+        }
+        // Do not let configuration/pacman run against an incomplete or incorrectly unpacked tree.
+        for (required in listOf("etc", "etc/pacman.conf", "usr", "var")) {
+            val requiredPath = File(root, required)
+            check(requiredPath.exists()) { "Arch rootfs extraction is incomplete: missing $required" }
         }
         // Ownership is switched to root by the journaled rootfs-owner step, after configure()
         // and writeMachineId() have finished their host-side writes.
