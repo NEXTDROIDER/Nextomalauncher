@@ -644,17 +644,24 @@ class Bootstrap(
 
     /** Creates a validated link as root because Android may deny symlink(2) to the app UID. */
     private fun createRootSymlink(target: String, linkPath: String) {
-        val rootPath = proot.rootfs.canonicalPath
-        check(linkPath.startsWith("$rootPath/")) { "Symlink path escapes Arch rootfs: $linkPath" }
-        val command = "ln -s -- " + shellQuote(target) + " " + shellQuote(linkPath)
+        // /data/user/0 may resolve to /data/data. Compare canonical paths consistently
+        // instead of mixing canonical rootfs with the extractor's lexical entryPath.
+        val rootPath = proot.rootfs.canonicalFile
+        val requested = File(linkPath)
+        val parent = requested.parentFile?.canonicalFile
+            ?: throw IOException("Invalid Arch symlink path: $linkPath")
+        val canonicalLink = File(parent, requested.name).path
+        check(parent.toPath().startsWith(rootPath.toPath()) && parent != rootPath) {
+            "Symlink path escapes Arch rootfs: $linkPath (root=${rootPath.path}, parent=${parent.path})"
+        }
+        val command = "ln -s -- " + shellQuote(target) + " " + shellQuote(canonicalLink)
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
             process.destroyForcibly()
-            throw IOException("Cannot create Arch symlink $linkPath -> $target: $output")
+            throw IOException("Cannot create Arch symlink $canonicalLink -> $target: $output")
         }
     }
-
     /** chroot tools such as pacman-key/gpg require root-owned system files. */
     private fun setRootfsOwnershipAsRoot() {
         val rootPath = proot.rootfs.canonicalPath
