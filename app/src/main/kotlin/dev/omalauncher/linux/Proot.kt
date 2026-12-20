@@ -19,7 +19,9 @@ class Proot(
 ) {
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     val filesDir: File = context.filesDir
-    val rootfs = File("/data/local/tmp/omachroot")
+    // Keep the Linux filesystem under app-private storage. /data/local/tmp is shell_data_file
+    // and is not directly accessible to an ordinary app process under Android SELinux.
+    val rootfs = File(filesDir, "omachroot")
     val tmpDir = File(filesDir, "tmp")
 
     val runtimeDir = File(filesDir, "xdg")
@@ -353,7 +355,7 @@ class Proot(
         if (!chrootAvailable()) throw java.io.IOException("Chroot requirements are unavailable")
         val root = rootfs.canonicalFile
         val data = filesDir.canonicalFile
-        if (!root.isDirectory || root.path != "/data/local/tmp/omachroot") {
+        if (!root.isDirectory || root.path != File(data, "omachroot").canonicalPath) {
             throw java.io.IOException("Linux rootfs path is not OmaRootLauncher managed")
         }
 
