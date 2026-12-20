@@ -589,7 +589,16 @@ class Bootstrap(
                                 "Unsafe symlink target in Arch archive: $name -> $target"
                             }
                         }
-                        createRootSymlink(target, linkPath)
+                        // The rootfs directory is app-owned during extraction, so create the
+                        // symlink directly first. Starting one "su -c ln" process per archive
+                        // symlink is extremely expensive on Android (thousands of process launches).
+                        // Fall back to root only on devices/filesystems that deny app symlink creation.
+                        try {
+                            Files.createSymbolicLink(entryPath, java.nio.file.Paths.get(target))
+                        } catch (e: Exception) {
+                            Log.d(TAG, "Unprivileged symlink creation failed; retrying as root: $linkPath", e)
+                            createRootSymlink(target, linkPath)
+                        }
                     }
                     // Hard links aren't allowed in app storage; copy the target instead.
                     entry.isLink -> {
