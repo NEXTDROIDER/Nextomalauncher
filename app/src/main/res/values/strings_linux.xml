@@ -51,7 +51,7 @@
     <string name="linux_error_move_download">can\'t move the download into place</string>
     <!-- %1$d: the exit code. -->
     <string name="linux_error_cant_run">Linux can\'t run commands here (exit %1$d)</string>
-    <string name="linux_error_kernel">this phone\'s kernel stops Linux programs from starting other programs, so setup can\'t go on. custom ROMs with a 4.14 kernel need kernel commit 05b289263772 from their maintainer; see github issue #105</string>
+    <string name="linux_error_kernel">The CHROOT process check timed out. This does not by itself prove that the phone kernel is incompatible. Tap the output heading to copy the full debug log and share it for diagnosis.</string>
     <!-- %1$s: the start of a shell command, %2$d: its exit code. -->
     <string name="linux_error_command">`%1$s` failed (exit %2$d)</string>
 
@@ -128,6 +128,7 @@
     <string name="linux_progress_background">You can close this and use the launcher; setup keeps going in the background.</string>
     <!-- A heading over setup's command output, shown in capitals. -->
     <string name="linux_output">output</string>
+    <string name="linux_output_copy">tap to copy full log</string>
     <string name="linux_output_less">less</string>
     <string name="linux_output_more">more</string>
 
