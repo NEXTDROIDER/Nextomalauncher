@@ -383,7 +383,7 @@ class Bootstrap(
     private fun installRootfs() {
         check(!journal.setupComplete) { "refusing to replace a set-up system" }
         // prepareRootfsDirectory() removes stale contents as root and recreates an app-writable
-        // mount point. Do not delete that directory from the app process: /data/local/tmp is
+        // mount point. Do not delete that directory from the app process: app-private filesDir is
         // not writable by the app, so it cannot recreate the directory after deleting it.
         prepareRootfsDirectory()
         val tarball =
@@ -429,7 +429,8 @@ class Bootstrap(
     /** Deletes only the dedicated OmaRootLauncher rootfs; Android app UID cannot remove root-owned chroot files. */
     private fun deleteRootfsAsRoot() {
         val root = proot.rootfs.canonicalPath
-        if (root != "/data/local/tmp/omachroot") {
+        val expectedRoot = File(proot.filesDir, "omachroot").canonicalPath
+        if (root != expectedRoot) {
             throw IOException("Refusing to delete unexpected rootfs path: $root")
         }
         val quoted = shellQuote(root)
@@ -442,11 +443,12 @@ class Bootstrap(
         }
     }
 
-    /** Creates the external rootfs location with app ownership so the installer can safely stream files into it. */
+    /** Creates the app-private rootfs location with app ownership so the installer can safely stream files into it. */
     private fun prepareRootfsDirectory() {
         val uid = android.os.Process.myUid()
         val gid = android.system.Os.getgid()
-        val command = "rm -rf /data/local/tmp/omachroot && mkdir -p /data/local/tmp/omachroot && chown $uid:$gid /data/local/tmp/omachroot && chmod 0700 /data/local/tmp/omachroot"
+        val root = shellQuote(proot.rootfs.canonicalPath)
+        val command = "rm -rf -- $root && mkdir -p -- $root && chown $uid:$gid -- $root && chmod 0700 -- $root && restorecon -RF -- $root >/dev/null 2>&1 || true"
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
@@ -455,7 +457,7 @@ class Bootstrap(
     }
 
     private fun requireSpace(bytes: Long) {
-        val free = File("/data/local/tmp").usableSpace
+        val free = proot.filesDir.usableSpace
         if (free < bytes) {
             throw NoRetry(text(R.string.linux_error_no_space, gigabytes(bytes), gigabytes(free)))
         }
@@ -532,9 +534,7 @@ class Bootstrap(
     private fun extract(tarball: File) {
         report(Stage.Extract, text(R.string.linux_step_extract_start), 0f)
         val root = proot.rootfs
-        // prepareRootfsDirectory() has already created this directory with the app UID.
-        // Deleting it here and calling mkdirs() below fails: the app cannot create entries
-        // directly in /data/local/tmp on Android.
+        // prepareRootfsDirectory() has already created this app-private directory with the app UID.
         prepareRootfsDirectory()
         requireSpace(SYSTEM_SPACE)
         check(root.isDirectory) { "OmaRootLauncher rootfs directory was not created" }
@@ -617,7 +617,8 @@ class Bootstrap(
     private fun createArchiveDirectoryAsRoot(directory: File) {
         val rootPath = proot.rootfs.canonicalPath
         val path = directory.toPath().toAbsolutePath().normalize().toString()
-        check(rootPath == "/data/local/tmp/omachroot" && path.startsWith("$rootPath/")) {
+        val expectedRoot = File(proot.filesDir, "omachroot").canonicalPath
+        check(rootPath == expectedRoot && path.startsWith("$rootPath/")) {
             "Refusing to create directory outside Arch rootfs: $path"
         }
         val uid = android.os.Process.myUid()
@@ -652,7 +653,8 @@ class Bootstrap(
     /** chroot tools such as pacman-key/gpg require root-owned system files. */
     private fun setRootfsOwnershipAsRoot() {
         val rootPath = proot.rootfs.canonicalPath
-        check(rootPath == "/data/local/tmp/omachroot") { "Unexpected Arch rootfs path: $rootPath" }
+        val expectedRoot = File(proot.filesDir, "omachroot").canonicalPath
+        check(rootPath == expectedRoot) { "Unexpected Arch rootfs path: $rootPath" }
         val quoted = shellQuote(rootPath)
         val command = "chown -R 0:0 $quoted && chmod 0755 $quoted"
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
