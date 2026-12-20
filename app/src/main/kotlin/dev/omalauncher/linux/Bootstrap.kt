@@ -553,8 +553,13 @@ class Bootstrap(
                         val rootPath = root.canonicalPath
                         check(linkPath.startsWith("$rootPath/")) { "Archive symlink escapes rootfs: $name" }
                         val target = entry.linkName
-                        check(!target.startsWith("/") && target.split('/').none { it == ".." }) {
-                            "Unsafe symlink target in Arch archive: $name -> $target"
+                        // Absolute links are valid inside chroot. For relative links, ensure
+                        // lexical resolution cannot escape the extracted rootfs.
+                        if (!target.startsWith("/")) {
+                            val resolved = File(file.parentFile, target).normalize().canonicalPath
+                            check(resolved == rootPath || resolved.startsWith("$rootPath/")) {
+                                "Unsafe symlink target in Arch archive: $name -> $target"
+                            }
                         }
                         createRootSymlink(target, linkPath)
                     }
