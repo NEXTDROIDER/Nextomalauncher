@@ -128,7 +128,7 @@
     <string name="linux_progress_background">You can close this and use the launcher; setup keeps going in the background.</string>
     <!-- A heading over setup's command output, shown in capitals. -->
     <string name="linux_output">output</string>
-    <string name="linux_output_copy">tap to copy full log</string>
+    <string name="linux_output_copy" translatable="false">tap to copy full log</string>
     <string name="linux_output_less">less</string>
     <string name="linux_output_more">more</string>
 
