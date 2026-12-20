@@ -413,9 +413,14 @@ class Bootstrap(
         val uid = android.os.Process.myUid()
         val gid = android.system.Os.getgid()
         val path = shellQuote(context.dataDir.canonicalPath)
+        val rootfsPath = shellQuote(proot.rootfs.canonicalPath)
+        // Keep the potentially multi-gigabyte rootfs out of recursive ownership repair.
+        // Its ownership is managed separately by the rootfs setup steps.
         val command =
-            "chown -R $uid:$gid $path && " +
-                "(restorecon -RF $path >/dev/null 2>&1 || true) && " +
+            "chown $uid:$gid $path && " +
+                "find $path -path $rootfsPath -prune -o -exec chown $uid:$gid {} + && " +
+                "(restorecon $path >/dev/null 2>&1 || true) && " +
+                "find $path -path $rootfsPath -prune -o -exec restorecon {} + >/dev/null 2>&1 && " +
                 "test \"\$(stat -c %u $path)\" = $uid"
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
@@ -448,7 +453,7 @@ class Bootstrap(
         val uid = android.os.Process.myUid()
         val gid = android.system.Os.getgid()
         val root = shellQuote(proot.rootfs.canonicalPath)
-        val command = "rm -rf -- $root && mkdir -p -- $root && chown $uid:$gid -- $root && chmod 0700 -- $root && restorecon -RF -- $root >/dev/null 2>&1 || true"
+        val command = "rm -rf -- $root && mkdir -p -- $root && chown $uid:$gid -- $root && chmod 0700 -- $root && (restorecon -RF $root >/dev/null 2>&1 || true)"
         val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
