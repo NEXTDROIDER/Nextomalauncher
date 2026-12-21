@@ -57,6 +57,36 @@ class Proot(
     @Volatile private var chrootCapabilityChecked = false
     @Volatile private var chrootCapabilityAvailable = false
 
+    /**
+     * Ask the installed su provider for root explicitly. Magisk displays its normal
+     * per-app authorization dialog for this command; KernelSU/Superuser providers
+     * handle the same standard su request. A missing su binary is not an error for
+     * PROOT mode, so callers decide whether root is mandatory.
+     */
+    fun requestRootAccess(timeoutSeconds: Long = 120L): Boolean {
+        val process = try {
+            ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start()
+        } catch (e: Exception) {
+            Log.i("proot", "No su provider available", e)
+            return false
+        }
+        return try {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroy()
+                if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
+                Log.w("proot", "Root authorization request timed out")
+                false
+            } else {
+                val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+                process.exitValue() == 0 && output.lineSequence().lastOrNull()?.trim() == "0"
+            }
+        } catch (e: Exception) {
+            process.destroyForcibly()
+            Log.w("proot", "Root authorization request failed", e)
+            false
+        }
+    }
+
     fun chrootAvailable(force: Boolean = false): Boolean {
         if (!force && chrootCapabilityChecked) return chrootCapabilityAvailable
         val probe = File(filesDir, ".chroot-capability")
