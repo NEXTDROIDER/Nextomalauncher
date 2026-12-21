@@ -163,7 +163,7 @@ class Bootstrap(
             Step("no-kernel-1", Stage.Configure, R.string.linux_step_no_kernel, network = false) {
                 guest("pacman -Rdd --noconfirm linux-aarch64 \$(pacman -Qq | grep ^linux-firmware); true")
             },
-            Step("packages-2", Stage.Packages, R.string.linux_step_packages, network = true) {
+            Step("packages-3", Stage.Packages, R.string.linux_step_packages, network = true) {
                 try {
                     guest(pacmanInstall(if (journal.ranAny("packages-")) pacman.withoutRemoved(PACKAGES) else PACKAGES, refresh = true))
                     guest("test -x /usr/bin/setpriv && /usr/bin/setpriv --no-new-privs /usr/bin/true")
