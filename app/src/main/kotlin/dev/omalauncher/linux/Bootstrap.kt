@@ -123,13 +123,14 @@ class Bootstrap(
 
     val isInstalled get() = _state.value == LinuxState.Installed
 
-    val wanted get() = journal.setupComplete || choiceFile.exists()
+    val wanted get() = File(proot.filesDir, "rootfs-steps.json").exists() || choiceFile.exists()
 
     private val _updates = MutableStateFlow<JobState>(JobState.Idle)
     val updates = _updates.asStateFlow()
 
-    private val log = OutputTail(200)
-    private val journal = StepJournal(File(proot.filesDir, "rootfs-steps.json"))
+    private val log = OutputTail(2_000)
+    // Load only after the preflight has repaired stale Android app-data ownership.
+    private val journal by lazy { StepJournal(File(proot.filesDir, "rootfs-steps.json")) }
 
     private val choiceFile get() = File(proot.filesDir, "setup-agents")
 
@@ -152,6 +153,9 @@ class Bootstrap(
                 checkForks()
             },
             Step("machine-id-1", Stage.Configure, R.string.linux_step_configure, network = false) { writeMachineId() },
+            // Keep the extracted tree writable by the app while host-side configuration is being written.
+            // chroot setup commands still run as root; switch ownership only after all direct host writes finish.
+            Step("rootfs-owner-1", Stage.Configure, R.string.linux_step_configure, network = false) { setRootfsOwnershipAsRoot() },
             Step("keyring-1", Stage.Configure, R.string.linux_step_keyring, network = false) {
                 guest("pacman-key --init && pacman-key --populate archlinuxarm")
             },
@@ -182,7 +186,8 @@ class Bootstrap(
                 return run()
             } catch (e: Exception) {
                 if (e is NoRetry || e is CancellationException) throw e
-                log.add(text(R.string.linux_log_retrying, "${e.message}", n + 2, NETWORK_TRIES))
+                Log.w(TAG, "step $id attempt ${n + 2}/$NETWORK_TRIES failed", e)
+                log.add(text(R.string.linux_log_retrying, "${e.javaClass.simpleName}: ${e.message}", n + 2, NETWORK_TRIES))
                 kotlinx.coroutines.delay(5_000L * (n + 1))
             }
         }
@@ -192,11 +197,27 @@ class Bootstrap(
     suspend fun run() =
         withContext(Dispatchers.IO) {
             try {
+                // CHROOT requires Android root. Calling the standard su entry point here
+                // lets Magisk show its normal authorization dialog before setup starts.
+                // PROOT remains usable without root.
+                if (proot.runtimeMode == Proot.RuntimeMode.CHROOT && !proot.requestRootAccess()) {
+                    throw IOException("Для CHROOT необходимо разрешить root-доступ в Magisk (или другом su-менеджере).")
+                }
+                // When the user presses "Try again" after an incomplete rootfs extraction,
+                // remove the partial tree as root first. rmdir is insufficient because the
+                // failed extraction may have created thousands of files; deleteRootfsAsRoot()
+                // validates the exact dedicated path before running rm -rf.
+                val previousState = _state.value
+                if (previousState is LinuxState.Failed && !journal.setupComplete && "rootfs" !in journal) {
+                    deleteRootfsAsRoot()
+                }
+                _state.value = LinuxState.Installing(Stage.Configure, "Проверка и исправление прав данных приложения", null, log.toList())
+                repairAppDataOwnership()
                 when {
                     journal.setupComplete -> update()
                     !choiceFile.exists() -> {
                         _state.value = LinuxState.NotInstalled
-                        if (proot.rootfs.exists()) runCatching { LauncherData.deleteTree(proot.rootfs) }.onFailure { Log.e(TAG, "leftover rootfs", it) }
+                        runCatching { deleteRootfsAsRoot() }.onFailure { Log.e(TAG, "leftover rootfs", it) }
                         return@withContext
                     }
                     else -> setup()
@@ -239,8 +260,17 @@ class Bootstrap(
         if (cancelled) throw CancellationException("cancelled")
     }
 
+    fun failBeforeSetup(error: Throwable) {
+        Log.e(TAG, "Linux preparation failed before setup", error)
+        _state.value = LinuxState.Failed(Stage.Configure, error.message ?: error.javaClass.simpleName, log.toList())
+    }
+
     suspend fun install(picked: List<Agent>) {
-        choose(picked)
+        withContext(Dispatchers.IO) {
+            _state.value = LinuxState.Installing(Stage.Configure, "Проверка и исправление прав данных приложения", null, log.toList())
+            repairAppDataOwnership()
+            choose(picked)
+        }
         run()
     }
 
@@ -254,7 +284,7 @@ class Bootstrap(
             backlog = emptyList()
             pacman.lock.withLock {
                 try {
-                    LauncherData.deleteTree(proot.rootfs)
+                    deleteRootfsAsRoot()
                 } catch (e: Exception) {
                     Log.e(TAG, "rootfs not fully deleted", e)
                 }
@@ -358,7 +388,10 @@ class Bootstrap(
 
     private fun installRootfs() {
         check(!journal.setupComplete) { "refusing to replace a set-up system" }
-        LauncherData.deleteTree(proot.rootfs)
+        // prepareRootfsDirectory() removes stale contents as root and recreates an app-writable
+        // mount point. Do not delete that directory from the app process: app-private filesDir is
+        // not writable by the app, so it cannot recreate the directory after deleting it.
+        prepareRootfsDirectory()
         val tarball =
             try {
                 obtainTarball()
@@ -369,13 +402,69 @@ class Bootstrap(
             extract(tarball)
         } catch (e: Exception) {
             if (e is NoRetry || e is CancellationException || e.outOfSpace()) {
-                runCatching { LauncherData.deleteTree(proot.rootfs) }
+                runCatching { deleteRootfsAsRoot() }
                 throw if (e is NoRetry || e is CancellationException) e else outOfSpace(e)
             }
             if (tarball.parentFile == context.cacheDir) tarball.delete()
             throw e
         }
         tarball.delete()
+    }
+
+    /**
+     * Android can leave the package data directory owned by the previous appId after
+     * an update/reinstall. Repair it as root before touching setup-agents or the journal.
+     */
+    private fun repairAppDataOwnership() {
+        val uid = android.os.Process.myUid()
+        val gid = android.system.Os.getgid()
+        val path = shellQuote(context.dataDir.canonicalPath)
+        val rootfsPath = shellQuote(proot.rootfs.canonicalPath)
+        // Keep the potentially multi-gigabyte rootfs out of recursive ownership repair.
+        // Its ownership is managed separately by the rootfs setup steps.
+        val command =
+            "chown $uid:$gid $path && " +
+                "find $path -path $rootfsPath -prune -o -exec chown $uid:$gid {} + && " +
+                "(restorecon $path >/dev/null 2>&1 || true) && " +
+                "find $path -path $rootfsPath -prune -o -exec restorecon {} + >/dev/null 2>&1 && " +
+                "test \"\$(stat -c %u $path)\" = $uid"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Не удалось исправить права данных OmaRootLauncher: $output")
+        }
+        Log.i(TAG, "app data ownership verified: uid=$uid gid=$gid path=${context.dataDir}")
+    }
+
+    /** Deletes only the dedicated OmaRootLauncher rootfs; Android app UID cannot remove root-owned chroot files. */
+    private fun deleteRootfsAsRoot() {
+        val root = proot.rootfs.canonicalPath
+        val expectedRoot = File(proot.filesDir, "omachroot").canonicalPath
+        if (root != expectedRoot) {
+            throw IOException("Refusing to delete unexpected rootfs path: $root")
+        }
+        val quoted = shellQuote(root)
+        val command = "rm -rf -- $quoted && test ! -e $quoted"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(2, TimeUnit.MINUTES) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Cannot delete OmaRootLauncher rootfs: $output")
+        }
+    }
+
+    /** Creates the app-private rootfs location with app ownership so the installer can safely stream files into it. */
+    private fun prepareRootfsDirectory() {
+        val uid = android.os.Process.myUid()
+        val gid = android.system.Os.getgid()
+        val root = shellQuote(proot.rootfs.canonicalPath)
+        val command = "rm -rf -- $root && mkdir -p -- $root && chown $uid:$gid -- $root && chmod 0700 -- $root && (restorecon -RF $root >/dev/null 2>&1 || true)"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            throw IOException("Cannot prepare OmaRootLauncher rootfs: $output")
+        }
     }
 
     private fun requireSpace(bytes: Long) {
@@ -418,47 +507,97 @@ class Bootstrap(
         partial: File,
         validator: File,
     ) {
-        val have = if (partial.exists() && validator.exists()) partial.length() else 0L
-        if (have > 0) {
+        // A partial file is resumable only when the validator from the same response exists.
+        // Otherwise start from byte zero; appending an unrelated response corrupts the archive.
+        val savedValidator = validator.takeIf { partial.isFile && it.isFile }
+            ?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        val have = if (savedValidator != null) partial.length() else 0L
+        if (have == 0L) {
+            partial.delete()
+            validator.delete()
+        } else {
             conn.setRequestProperty("Range", "bytes=$have-")
-            conn.setRequestProperty("If-Range", validator.readText())
+            conn.setRequestProperty("If-Range", savedValidator)
         }
-        val resumed = conn.responseCode == HttpURLConnection.HTTP_PARTIAL
-        if (conn.responseCode !in 200..299) error(text(R.string.linux_error_http, conn.responseCode))
-        val start = if (resumed) have else 0L
-        val total = conn.contentLengthLong.let { if (it > 0) it + start else -1L }
-        (conn.getHeaderField("ETag") ?: conn.getHeaderField("Last-Modified"))?.let(validator::writeText) ?: validator.delete()
+
+        val status = conn.responseCode
+        if (status == 416) {
+            partial.delete()
+            validator.delete()
+            throw IOException("Server rejected the saved download range; retrying from the beginning")
+        }
+        val resumed = status == HttpURLConnection.HTTP_PARTIAL && have > 0L
+        if (status == HttpURLConnection.HTTP_PARTIAL && !resumed) {
+            throw IOException("Server returned partial content without a matching local partial file")
+        }
+        if (status != HttpURLConnection.HTTP_OK && !resumed) {
+            throw IOException(text(R.string.linux_error_http, status))
+        }
+
+        val total = if (resumed) {
+            val range = conn.getHeaderField("Content-Range")
+                ?: throw IOException("Missing Content-Range in resumed download")
+            val match = Regex("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$").matchEntire(range.trim())
+                ?: throw IOException("Invalid Content-Range: $range")
+            val rangeStart = match.groupValues[1].toLong()
+            val rangeEnd = match.groupValues[2].toLong()
+            if (rangeStart != have || rangeEnd < rangeStart) {
+                partial.delete()
+                validator.delete()
+                throw IOException("Download range does not continue at byte $have: $range")
+            }
+            val expectedBody = rangeEnd - rangeStart + 1L
+            if (conn.contentLengthLong > 0L && conn.contentLengthLong != expectedBody) {
+                partial.delete()
+                validator.delete()
+                throw IOException("Partial response length does not match Content-Range: $range")
+            }
+            match.groupValues[3].toLongOrNull() ?: -1L
+        } else {
+            conn.contentLengthLong
+        }
+
+        (conn.getHeaderField("ETag") ?: conn.getHeaderField("Last-Modified"))
+            ?.takeIf { it.isNotBlank() }?.let(validator::writeText) ?: validator.delete()
+
         conn.inputStream.use { input ->
             java.io.FileOutputStream(partial, resumed).use { out ->
                 val buf = ByteArray(1 shl 16)
-                var done = start
-                var lastReport = 0L
+                var done = if (resumed) have else 0L
+                var lastReport = done
                 while (true) {
                     checkCancelled()
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
                     done += n
-                    if (done - lastReport > 4 shl 20) {
+                    if (done - lastReport >= 4L * 1024L * 1024L) {
                         lastReport = done
                         report(
                             Stage.Download,
-                            if (total > 0) text(R.string.linux_step_downloaded, done shr 20, total shr 20) else text(R.string.linux_step_downloaded_unknown, done shr 20),
-                            if (total > 0) done.toFloat() / total else null,
+                            if (total > 0) text(R.string.linux_step_downloaded, done shr 20, total shr 20)
+                            else text(R.string.linux_step_downloaded_unknown, done shr 20),
+                            if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null,
                         )
                     }
                 }
+                out.fd.sync()
             }
         }
-        check(total <= 0 || partial.length() == total) { text(R.string.linux_error_cut_short) }
+        check(total <= 0L || partial.length() == total) {
+            "Downloaded archive size mismatch: expected=$total actual=${partial.length()}"
+        }
     }
 
     private fun extract(tarball: File) {
         report(Stage.Extract, text(R.string.linux_step_extract_start), 0f)
         val root = proot.rootfs
-        LauncherData.deleteTree(root)
+        // installRootfs() owns rootfs preparation. Never clear it here: extraction must
+        // operate on the directory that was prepared exactly once for this transaction.
         requireSpace(SYSTEM_SPACE)
-        root.mkdirs()
+        check(root.isDirectory && root.canonicalFile == File(proot.filesDir, "omachroot").canonicalFile) {
+            "OmaRootLauncher rootfs directory is missing or points outside app storage: ${root.absolutePath}"
+        }
         journal.reset()
         provisioner.forgetAll()
         val total = tarball.length()
@@ -470,13 +609,51 @@ class Bootstrap(
                 val entry = tar.nextEntry ?: break
                 val name = entry.name.removePrefix("./").trimEnd('/')
                 if (name.isEmpty() || skipEntry(name)) continue
-                val file = File(root, name)
-                file.parentFile?.mkdirs()
+                // Resolve archive names lexically, without canonicalPath: canonicalPath follows
+                // existing symlinks and can redirect a later archive entry to the link target.
+                val rootPath = root.toPath().toAbsolutePath().normalize()
+                val entryPath = rootPath.resolve(name).normalize()
+                check(entryPath.startsWith(rootPath) && entryPath != rootPath) {
+                    "Unsafe path in Arch archive: $name"
+                }
+                val file = entryPath.toFile()
+                val parent = file.parentFile
+                if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                    createArchiveDirectoryAsRoot(parent)
+                }
                 when {
-                    entry.isDirectory -> file.mkdirs()
+                    entry.isDirectory -> {
+                        if (!file.isDirectory && !file.mkdirs() && !file.isDirectory) {
+                            // Android may deny mkdir(2) for this external location even after
+                            // the rootfs mount point was prepared. Fall back to su and return
+                            // ownership to the app for the later host-side configuration.
+                            createArchiveDirectoryAsRoot(file)
+                        }
+                    }
                     entry.isSymbolicLink -> {
-                        file.delete()
-                        Os.symlink(entry.linkName, file.path)
+                        // Use the lexical destination path. canonicalPath would follow an
+                        // existing link and could create this link at the wrong location.
+                        Files.deleteIfExists(entryPath)
+                        val linkPath = entryPath.toString()
+                        val target = entry.linkName
+                        // Absolute targets are interpreted inside chroot. Relative targets
+                        // must remain within the rootfs after lexical resolution.
+                        if (!target.startsWith("/")) {
+                            val resolvedTarget = entryPath.parent.resolve(target).normalize()
+                            check(resolvedTarget.startsWith(rootPath)) {
+                                "Unsafe symlink target in Arch archive: $name -> $target"
+                            }
+                        }
+                        // The rootfs directory is app-owned during extraction, so create the
+                        // symlink directly first. Starting one "su -c ln" process per archive
+                        // symlink is extremely expensive on Android (thousands of process launches).
+                        // Fall back to root only on devices/filesystems that deny app symlink creation.
+                        try {
+                            Files.createSymbolicLink(entryPath, java.nio.file.Paths.get(target))
+                        } catch (e: Exception) {
+                            Log.d(TAG, "Unprivileged symlink creation failed; retrying as root: $linkPath", e)
+                            createRootSymlink(target, linkPath)
+                        }
                     }
                     // Hard links aren't allowed in app storage; copy the target instead.
                     entry.isLink -> {
@@ -486,11 +663,92 @@ class Bootstrap(
                     entry.isFile -> file.outputStream().use { tar.copyTo(it) }
                     else -> continue
                 }
-                if (!entry.isSymbolicLink) runCatching { Os.chmod(file.path, entry.mode and 0x1ff or 0x180) }
+                if (!entry.isSymbolicLink) {
+                    // Do not silently ignore chmod failures: env, setpriv and the dynamic
+                    // loader must retain executable/readable modes for both runtime modes.
+                    val minimumOwnerMode = if (entry.isDirectory) 0x1c0 else 0x180 // 0700 / 0600
+                    try {
+                        Os.chmod(file.path, (entry.mode and 0x1ff) or minimumOwnerMode)
+                    } catch (e: Exception) {
+                        throw IOException("Cannot apply archive mode to $name (mode=${entry.mode.toString(8)}): ${e.message}", e)
+                    }
+                }
                 if (++count % 500 == 0) {
                     report(Stage.Extract, context.resources.getQuantityString(R.plurals.linux_step_extracted, count, count), counter.count.toFloat() / total)
                 }
             }
+        }
+        // Do not let configuration/pacman run against an incomplete or incorrectly unpacked tree.
+        for (required in listOf("etc", "etc/pacman.conf", "usr", "usr/bin", "usr/bin/env", "usr/bin/setpriv", "usr/lib", "usr/lib/libc.so.6", "var")) {
+            val requiredPath = File(root, required)
+            check(requiredPath.exists()) { "Arch rootfs extraction is incomplete: missing $required" }
+        }
+        check(File(root, "usr/bin/env").canExecute()) { "Arch rootfs has a non-executable /usr/bin/env" }
+        check(File(root, "usr/bin/setpriv").canExecute()) { "Arch rootfs has a non-executable /usr/bin/setpriv" }
+        // Ownership is switched to root by the journaled rootfs-owner step, after configure()
+        // and writeMachineId() have finished their host-side writes.
+    }
+
+    /**
+     * Fallback for archive directories when Android rejects File.mkdirs().
+     * The new directory is handed back to the app UID because configure() writes into /etc
+     * before the rootfs ownership-switch step.
+     */
+    private fun createArchiveDirectoryAsRoot(directory: File) {
+        val rootPath = proot.rootfs.canonicalPath
+        val path = directory.toPath().toAbsolutePath().normalize().toString()
+        val expectedRoot = File(proot.filesDir, "omachroot").canonicalPath
+        check(rootPath == expectedRoot && path.startsWith("$rootPath/")) {
+            "Refusing to create directory outside Arch rootfs: $path"
+        }
+        val uid = android.os.Process.myUid()
+        val gid = android.system.Os.getgid()
+        val quoted = shellQuote(path)
+        val command = "mkdir -p -- $quoted && chown $uid:$gid -- $quoted && chmod 0755 -- $quoted && test -d $quoted"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException(
+                "Cannot create Arch directory: $path " +
+                    "(exists=${directory.exists()}, isDirectory=${directory.isDirectory}, " +
+                    "parentWritable=${directory.parentFile?.canWrite()}): $output",
+            )
+        }
+    }
+
+    /** Creates a validated link as root because Android may deny symlink(2) to the app UID. */
+    private fun createRootSymlink(target: String, linkPath: String) {
+        // /data/user/0 may resolve to /data/data. Compare canonical paths consistently
+        // instead of mixing canonical rootfs with the extractor's lexical entryPath.
+        val rootPath = proot.rootfs.canonicalFile
+        val requested = File(linkPath)
+        val parent = requested.parentFile?.canonicalFile
+            ?: throw IOException("Invalid Arch symlink path: $linkPath")
+        val canonicalLink = File(parent, requested.name).path
+        check(parent.toPath().startsWith(rootPath.toPath())) {
+            "Symlink path escapes Arch rootfs: $linkPath (root=${rootPath.path}, parent=${parent.path})"
+        }
+        val command = "ln -s -- " + shellQuote(target) + " " + shellQuote(canonicalLink)
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Cannot create Arch symlink $canonicalLink -> $target: $output")
+        }
+    }
+    /** chroot tools such as pacman-key/gpg require root-owned system files. */
+    private fun setRootfsOwnershipAsRoot() {
+        val rootPath = proot.rootfs.canonicalPath
+        val expectedRoot = File(proot.filesDir, "omachroot").canonicalPath
+        check(rootPath == expectedRoot) { "Unexpected Arch rootfs path: $rootPath" }
+        val quoted = shellQuote(rootPath)
+        val command = "chown -R 0:0 $quoted && chmod 0755 $quoted"
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(10, TimeUnit.MINUTES) || process.exitValue() != 0) {
+            process.destroyForcibly()
+            throw IOException("Cannot set Arch rootfs ownership: $output")
         }
     }
 
@@ -499,6 +757,9 @@ class Bootstrap(
             name.startsWith("boot/") ||
             name.startsWith("usr/lib/firmware/") ||
             name.startsWith("usr/lib/modules/") ||
+            // /dev is supplied by Android at runtime (PROOT bind or chroot bind mount).
+            // Never extract the archive's /dev directory or its contents into app storage.
+            name == "dev" ||
             name.startsWith("dev/")
 
     private fun configure() {
@@ -553,19 +814,32 @@ class Bootstrap(
      * forever (#105), and the next step, pacman-key, would hang without a word. Such a phone gets an error naming the cause.
      */
     private fun checkForks() {
-        val process = proot.process("echo forks | cat").start()
+        val testCommand = "echo forks | cat"
+        log.add("Process check command: $testCommand")
+        log.add("Android SDK: ${android.os.Build.VERSION.SDK_INT}")
+        log.add("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        log.add("Build fingerprint: ${android.os.Build.FINGERPRINT}")
+        log.add("Kernel: ${System.getProperty("os.version")}")
+        log.add("Runtime: ${proot.runtimeMode}")
+        log.add("Rootfs: ${proot.rootfs.canonicalPath}")
+        val process = proot.process(testCommand).start()
         val output = StringBuffer()
-        val reader = thread(isDaemon = true) { runCatching { process.inputStream.bufferedReader().forEachLine { output.appendLine(it) } } }
+        val reader = thread(isDaemon = true) {
+            runCatching { process.inputStream.bufferedReader().forEachLine { output.appendLine(it) } }
+        }
         if (process.waitFor(FORK_CHECK_SECONDS, TimeUnit.SECONDS)) {
             reader.join(1_000)
-            output.lines().forEach(log::add)
+            output.toString().lineSequence().filter { it.isNotBlank() }.forEach(log::add)
+            log.add("Process check exit code: ${process.exitValue()}")
             check(process.exitValue() == 0 && "forks" in output) { text(R.string.linux_error_cant_run, process.exitValue()) }
             return
         }
+        log.add("Process check timed out after $FORK_CHECK_SECONDS seconds")
+        log.add("Captured guest output: " + output.toString().ifBlank { "<empty>" })
         process.destroyForcibly()
-        // The guest shell is proot's tracee and outlives a killed proot.
+        // The guest shell may outlive the killed launcher process in CHROOT mode.
         proot.killAll()
-        log.add("a guest command that starts another one didn't finish in $FORK_CHECK_SECONDS s (kernel ${System.getProperty("os.version")})")
+        log.add("Guest processes terminated after timeout")
         error(text(R.string.linux_error_kernel))
     }
 

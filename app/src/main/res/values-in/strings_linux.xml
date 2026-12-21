@@ -231,4 +231,12 @@
     <string name="linux_app_uninstall_failed">gagal menguninstal %1$s</string>
     <string name="licenses_use_digital_eye">wallpaper animasi oleh daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">angka di wallpaper digital eye</string>
+    <string name="linux_runtime_title">Lingkungan runtime Linux</string>
+
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Hentikan Linux sepenuhnya sebelum mengganti mode runtime.</string>
+    <string name="linux_runtime_checking">Memeriksa dukungan root dan mount…</string>
+    <string name="linux_runtime_unavailable">Chroot tidak tersedia: diperlukan akses root, namespace mount, chroot, dan bind mount.</string>
 </resources>
+

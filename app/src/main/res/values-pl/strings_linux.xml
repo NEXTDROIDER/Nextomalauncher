@@ -297,4 +297,10 @@
     <string name="linux_app_uninstall_failed">nie udało się odinstalować %1$s</string>
     <string name="licenses_use_digital_eye">animowana tapeta, autor: daniil43ru</string>
     <string name="licenses_use_jetbrains_mono">cyfry w tapecie digital eye</string>
+    <string name="linux_runtime_title">Środowisko uruchomieniowe Linux</string>
+    <string name="linux_runtime_proot">PRoot</string>
+    <string name="linux_runtime_chroot">Chroot</string>
+    <string name="linux_runtime_stop_hint">Całkowicie zatrzymaj Linuksa przed zmianą trybu uruchamiania.</string>
+    <string name="linux_runtime_checking">sprawdzanie obsługi roota i montowania…</string>
+    <string name="linux_runtime_unavailable">Chroot jest niedostępny: wymagane są uprawnienia roota, przestrzenie nazw montowania, chroot i montowania bind.</string>
 </resources>

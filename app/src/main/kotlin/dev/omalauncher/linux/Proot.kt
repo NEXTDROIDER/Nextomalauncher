@@ -19,7 +19,9 @@ class Proot(
 ) {
     private val nativeDir = File(context.applicationInfo.nativeLibraryDir)
     val filesDir: File = context.filesDir
-    val rootfs = File(filesDir, "arch")
+    // Keep the Linux filesystem under app-private storage. /data/local/tmp is shell_data_file
+    // and is not directly accessible to an ordinary app process under Android SELinux.
+    val rootfs = File(filesDir, "omachroot")
     val tmpDir = File(filesDir, "tmp")
 
     val runtimeDir = File(filesDir, "xdg")
@@ -47,13 +49,43 @@ class Proot(
     enum class RuntimeMode { PROOT, CHROOT }
 
     var runtimeMode by mutableStateOf(
-        runCatching { RuntimeMode.valueOf(prefs.getString(RUNTIME_MODE, RuntimeMode.PROOT.name)!!) }
+        runCatching { RuntimeMode.valueOf(prefs.getString(RUNTIME_MODE, RuntimeMode.CHROOT.name)!!) }
             .getOrDefault(RuntimeMode.PROOT),
     )
         private set
 
     @Volatile private var chrootCapabilityChecked = false
     @Volatile private var chrootCapabilityAvailable = false
+
+    /**
+     * Ask the installed su provider for root explicitly. Magisk displays its normal
+     * per-app authorization dialog for this command; KernelSU/Superuser providers
+     * handle the same standard su request. A missing su binary is not an error for
+     * PROOT mode, so callers decide whether root is mandatory.
+     */
+    fun requestRootAccess(timeoutSeconds: Long = 120L): Boolean {
+        val process = try {
+            ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start()
+        } catch (e: Exception) {
+            Log.i("proot", "No su provider available", e)
+            return false
+        }
+        return try {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroy()
+                if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly()
+                Log.w("proot", "Root authorization request timed out")
+                false
+            } else {
+                val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+                process.exitValue() == 0 && output.lineSequence().lastOrNull()?.trim() == "0"
+            }
+        } catch (e: Exception) {
+            process.destroyForcibly()
+            Log.w("proot", "Root authorization request failed", e)
+            false
+        }
+    }
 
     fun chrootAvailable(force: Boolean = false): Boolean {
         if (!force && chrootCapabilityChecked) return chrootCapabilityAvailable
@@ -63,7 +95,7 @@ class Proot(
         val available = runCatching {
             if (!rootfs.isDirectory || !File(rootfs, "usr/bin/setpriv").canExecute()) return@runCatching false
             if ((!source.isDirectory && !source.mkdirs()) || (!target.isDirectory && !target.mkdirs())) return@runCatching false
-            val mountProbe = "mount --make-rprivate / && mount -o bind " +
+            val mountProbe = "mount -o bind " +
                 shellQuote(source.canonicalPath) + " " + shellQuote(target.canonicalPath) +
                 " && umount " + shellQuote(target.canonicalPath)
             val rootProbe = "test \"$(id -u)\" = 0 && command -v unshare >/dev/null && command -v chroot >/dev/null && command -v mount >/dev/null && unshare -m /system/bin/sh -c " + shellQuote(mountProbe)
@@ -80,10 +112,10 @@ class Proot(
     }
 
     fun selectRuntimeMode(mode: RuntimeMode): Boolean {
-        if (!stopped) return false
-        if (mode == RuntimeMode.CHROOT && !(chrootCapabilityChecked && chrootCapabilityAvailable)) return false
-        runtimeMode = mode
-        prefs.edit { putString(RUNTIME_MODE, mode.name) }
+        if (!stopped || mode != RuntimeMode.CHROOT) return false
+        if (!(chrootCapabilityChecked && chrootCapabilityAvailable)) return false
+        runtimeMode = RuntimeMode.CHROOT
+        prefs.edit { putString(RUNTIME_MODE, RuntimeMode.CHROOT.name) }
         return true
     }
 
@@ -124,11 +156,28 @@ class Proot(
      */
     private val cjkFont = File("/system/fonts/NotoSansCJK-Regular.ttc")
 
+    /**
+     * Explicit host paths for guest tools. Do not bind filesDir itself: it contains the rootfs,
+     * and binding it below the rootfs would expose the rootfs recursively.
+     *
+     * These are app-owned data directories only. Shared storage is exposed separately through
+     * /host/android (and the traditional /sdcard path).
+     */
+    private val hostBinds =
+        listOf(
+            "/host/omalauncher/home" to LauncherData.homeDir(context),
+            "/host/omalauncher/themes" to LauncherData.userThemesDir(context),
+            "/host/omalauncher/backgrounds" to LauncherData.userBackgroundsDir(context),
+            "/host/omalauncher/widgets" to LauncherData.widgetsDir(context),
+            "/host/omalauncher/style" to LauncherData.styleDir(context),
+            "/host/omalauncher/omarchy" to LauncherData.omarchyDir(context),
+        ) + if (PhoneStorage.supported()) listOf("/host/android" to PhoneStorage.root) else emptyList()
+
     private val fixedBinds = listOf("/tmp" to tmpDir, "/dev/shm" to tmpDir, GUEST_RUNTIME_DIR to runtimeDir) + dataBinds
 
     private val storageBinds = if (PhoneStorage.supported()) listOf(PhoneStorage.GUEST to PhoneStorage.root) else emptyList()
 
-    private val binds = fixedBinds + storageBinds
+    private val binds = fixedBinds + storageBinds + hostBinds
 
     /** Android's CJK font is the one file bound: the rootfs has only its empty stand-in, which the built-in terminal failed to read as a font. */
     fun hostFile(guestPath: String): File {
@@ -168,7 +217,7 @@ class Proot(
         runtimeDir.mkdirs()
         // proot skips a bind whose host directory is missing, and the guest would then write into the rootfs.
         // The empty mount points make the bound directories show up in listings of their parents.
-        for ((guest, host) in dataBinds) {
+        for ((guest, host) in dataBinds + hostBinds) {
             host.mkdirs()
             if (rootfs.isDirectory) File(rootfs, guest.removePrefix("/")).mkdirs()
         }
@@ -336,9 +385,16 @@ class Proot(
         if (!chrootAvailable()) throw java.io.IOException("Chroot requirements are unavailable")
         val root = rootfs.canonicalFile
         val data = filesDir.canonicalFile
-        if (!root.isDirectory || !root.path.startsWith(data.path + File.separator)) {
-            throw java.io.IOException("Linux rootfs is not inside the app data directory")
+        if (!root.isDirectory || root.path != File(data, "omachroot").canonicalPath) {
+            throw java.io.IOException("Linux rootfs path is not OmaRootLauncher managed")
         }
+
+        // In CHROOT, /tmp and /dev/shm live inside the rootfs. Binding the same
+        // app-private tmp directory onto both targets is rejected on some Android
+        // kernels/SELinux policies (and was the first failing mount on affected devices).
+        // Keep those host binds for PROOT, but don't mount them in the CHROOT namespace.
+        val chrootBinds = binds.filterNot { (guest, _) -> guest == "/tmp" || guest == "/dev/shm" }
+        val temporaryDirectories = listOf("/tmp")
 
         val mounts = buildList {
             add("/dev" to File("/dev"))
@@ -346,7 +402,7 @@ class Proot(
             addAll(procShim.binds.toList())
             add("/sys" to sysDir)
             add("/sys/devices/system/cpu" to File("/sys/devices/system/cpu"))
-            addAll(binds)
+            addAll(chrootBinds)
             if (cjkFont.isFile) add(GUEST_CJK_FONT to cjkFont)
         }.distinctBy { it.first }
 
@@ -361,6 +417,15 @@ class Proot(
             val canonicalTarget = target.canonicalFile
             if (!canonicalTarget.path.startsWith(root.path + File.separator)) throw java.io.IOException("Unsafe mount point: $guest")
             "mount -o bind " + shellQuote(host.canonicalPath) + " " + shellQuote(canonicalTarget.path)
+        }
+        // /tmp and /dev/shm are ordinary rootfs directories in CHROOT mode.
+        // They need the conventional sticky permissions, but no Android bind mount.
+        val temporaryDirectoryCommands = temporaryDirectories.map { guest ->
+            val target = File(root, guest.removePrefix("/"))
+            if (!target.isDirectory && !target.mkdirs()) {
+                throw java.io.IOException("Cannot create CHROOT temporary directory: $guest")
+            }
+            "chmod 1777 " + shellQuote(target.canonicalPath)
         }
         val unmountCommands = mounts.asReversed().map { (guest, _) ->
             "umount " + shellQuote(File(root, guest.removePrefix("/")).canonicalPath) + " 2>/dev/null || true"
@@ -396,8 +461,9 @@ class Proot(
             listOf("/usr/bin/setpriv", "--bounding-set=-all", "--no-new-privs", "/usr/bin/env", "-i") + environment + listOf("/bin/sh", "-c", script)
         ).joinToString(" ") { shellQuote(it) }
         val body = buildString {
-            append("set -eu; mount --make-rprivate /; ")
+            append("set -eu; ")
             mountCommands.forEach { append(it).append("; ") }
+            temporaryDirectoryCommands.forEach { append(it).append("; ") }
             append("trap ").append(shellQuote(unmountCommands.joinToString("; "))).append(" EXIT; ")
             append("set +e; chroot ").append(shellQuote(root.path)).append(" ").append(guestCommand).append("; guest_status=\$?; set -e; ")
             append("find_guest_pids() { for p in /proc/[0-9]*; do if [ \"\$(readlink \"\$p/root\" 2>/dev/null || true)\" = ")
