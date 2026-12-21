@@ -197,6 +197,12 @@ class Bootstrap(
     suspend fun run() =
         withContext(Dispatchers.IO) {
             try {
+                // CHROOT requires Android root. Calling the standard su entry point here
+                // lets Magisk show its normal authorization dialog before setup starts.
+                // PROOT remains usable without root.
+                if (proot.runtimeMode == Proot.RuntimeMode.CHROOT && !proot.requestRootAccess()) {
+                    throw IOException("Для CHROOT необходимо разрешить root-доступ в Magisk (или другом su-менеджере).")
+                }
                 // When the user presses "Try again" after an incomplete rootfs extraction,
                 // remove the partial tree as root first. rmdir is insufficient because the
                 // failed extraction may have created thousands of files; deleteRootfsAsRoot()
