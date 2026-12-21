@@ -457,9 +457,12 @@ class Proot(
         environment += graphicsEnv
         if (cpuPinning && fastLane.isFile) environment += "LD_PRELOAD=" + FAST_LANE
 
-        val guestCommand = (
-            listOf("/usr/bin/setpriv", "--bounding-set=-all", "--no-new-privs", "/usr/bin/env", "-i") + environment + listOf("/bin/sh", "-c", script)
-        ).joinToString(" ") { shellQuote(it) }
+        // Fresh rootfs images may not contain setpriv yet. Permit only initial bootstrap commands to use env directly;
+        // Bootstrap installs util-linux and verifies setpriv before setup completes. Normal runs retain privilege dropping.
+        val hasSetpriv = File(root, "usr/bin/setpriv").let { it.isFile && it.canExecute() }
+        if (!hasSetpriv) Log.w("proot", "CHROOT bootstrap: /usr/bin/setpriv is missing; util-linux must be installed before setup completes")
+        val guestArgv = (if (hasSetpriv) listOf("/usr/bin/setpriv", "--bounding-set=-all", "--no-new-privs", "/usr/bin/env", "-i") else listOf("/usr/bin/env", "-i")) + environment + listOf("/bin/sh", "-c", script)
+        val guestCommand = guestArgv.joinToString(" ") { shellQuote(it) }
         val body = buildString {
             append("set -eu; ")
             mountCommands.forEach { append(it).append("; ") }
