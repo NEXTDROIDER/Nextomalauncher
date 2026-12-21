@@ -515,7 +515,7 @@ class Bootstrap(
         }
 
         val status = conn.responseCode
-        if (status == HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE) {
+        if (status == 416) {
             partial.delete()
             validator.delete()
             throw IOException("Server rejected the saved download range; retrying from the beginning")
@@ -536,7 +536,15 @@ class Bootstrap(
             val rangeStart = match.groupValues[1].toLong()
             val rangeEnd = match.groupValues[2].toLong()
             if (rangeStart != have || rangeEnd < rangeStart) {
+                partial.delete()
+                validator.delete()
                 throw IOException("Download range does not continue at byte $have: $range")
+            }
+            val expectedBody = rangeEnd - rangeStart + 1L
+            if (conn.contentLengthLong > 0L && conn.contentLengthLong != expectedBody) {
+                partial.delete()
+                validator.delete()
+                throw IOException("Partial response length does not match Content-Range: $range")
             }
             match.groupValues[3].toLongOrNull() ?: -1L
         } else {
