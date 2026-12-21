@@ -60,7 +60,7 @@ private val PACKAGES =
         "man-db", "less", "dua-cli", "inxi", "whois", "git", "bash-completion", "pulseaudio", "pulseaudio-alsa", "micro",
         // What scripts and the Arch wiki take for granted: `hostname`, and `sudo -u` to run a service as its own user
         // (`su postgres` says the account expired, as Arch locks system accounts).
-        "inetutils", "sudo",
+        "inetutils", "sudo", "util-linux",
     )
 
 /** Firmware and kernel modules are useless under proot; pacman never unpacks them. */
@@ -166,6 +166,7 @@ class Bootstrap(
             Step("packages-2", Stage.Packages, R.string.linux_step_packages, network = true) {
                 try {
                     guest(pacmanInstall(if (journal.ranAny("packages-")) pacman.withoutRemoved(PACKAGES) else PACKAGES, refresh = true))
+                    guest("test -x /usr/bin/setpriv && /usr/bin/setpriv --no-new-privs /usr/bin/true")
                 } catch (e: IllegalStateException) {
                     if (Mirrors.downloadFailed(log.toList())) {
                         Mirrors.rotate(proot.rootfs, log.toList())
