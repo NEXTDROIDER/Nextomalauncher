@@ -501,48 +501,89 @@ class Bootstrap(
         partial: File,
         validator: File,
     ) {
-        val have = if (partial.exists() && validator.exists()) partial.length() else 0L
-        if (have > 0) {
+        // A partial file is resumable only when the validator from the same response exists.
+        // Otherwise start from byte zero; appending an unrelated response corrupts the archive.
+        val savedValidator = validator.takeIf { partial.isFile && it.isFile }
+            ?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        val have = if (savedValidator != null) partial.length() else 0L
+        if (have == 0L) {
+            partial.delete()
+            validator.delete()
+        } else {
             conn.setRequestProperty("Range", "bytes=$have-")
-            conn.setRequestProperty("If-Range", validator.readText())
+            conn.setRequestProperty("If-Range", savedValidator)
         }
-        val resumed = conn.responseCode == HttpURLConnection.HTTP_PARTIAL
-        if (conn.responseCode !in 200..299) error(text(R.string.linux_error_http, conn.responseCode))
-        val start = if (resumed) have else 0L
-        val total = conn.contentLengthLong.let { if (it > 0) it + start else -1L }
-        (conn.getHeaderField("ETag") ?: conn.getHeaderField("Last-Modified"))?.let(validator::writeText) ?: validator.delete()
+
+        val status = conn.responseCode
+        if (status == HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE) {
+            partial.delete()
+            validator.delete()
+            throw IOException("Server rejected the saved download range; retrying from the beginning")
+        }
+        val resumed = status == HttpURLConnection.HTTP_PARTIAL && have > 0L
+        if (status == HttpURLConnection.HTTP_PARTIAL && !resumed) {
+            throw IOException("Server returned partial content without a matching local partial file")
+        }
+        if (status != HttpURLConnection.HTTP_OK && !resumed) {
+            throw IOException(text(R.string.linux_error_http, status))
+        }
+
+        val total = if (resumed) {
+            val range = conn.getHeaderField("Content-Range")
+                ?: throw IOException("Missing Content-Range in resumed download")
+            val match = Regex("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$").matchEntire(range.trim())
+                ?: throw IOException("Invalid Content-Range: $range")
+            val rangeStart = match.groupValues[1].toLong()
+            val rangeEnd = match.groupValues[2].toLong()
+            if (rangeStart != have || rangeEnd < rangeStart) {
+                throw IOException("Download range does not continue at byte $have: $range")
+            }
+            match.groupValues[3].toLongOrNull() ?: -1L
+        } else {
+            conn.contentLengthLong
+        }
+
+        (conn.getHeaderField("ETag") ?: conn.getHeaderField("Last-Modified"))
+            ?.takeIf { it.isNotBlank() }?.let(validator::writeText) ?: validator.delete()
+
         conn.inputStream.use { input ->
             java.io.FileOutputStream(partial, resumed).use { out ->
                 val buf = ByteArray(1 shl 16)
-                var done = start
-                var lastReport = 0L
+                var done = if (resumed) have else 0L
+                var lastReport = done
                 while (true) {
                     checkCancelled()
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
                     done += n
-                    if (done - lastReport > 4 shl 20) {
+                    if (done - lastReport >= 4L * 1024L * 1024L) {
                         lastReport = done
                         report(
                             Stage.Download,
-                            if (total > 0) text(R.string.linux_step_downloaded, done shr 20, total shr 20) else text(R.string.linux_step_downloaded_unknown, done shr 20),
-                            if (total > 0) done.toFloat() / total else null,
+                            if (total > 0) text(R.string.linux_step_downloaded, done shr 20, total shr 20)
+                            else text(R.string.linux_step_downloaded_unknown, done shr 20),
+                            if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null,
                         )
                     }
                 }
+                out.fd.sync()
             }
         }
-        check(total <= 0 || partial.length() == total) { text(R.string.linux_error_cut_short) }
+        check(total <= 0L || partial.length() == total) {
+            "Downloaded archive size mismatch: expected=$total actual=${partial.length()}"
+        }
     }
 
     private fun extract(tarball: File) {
         report(Stage.Extract, text(R.string.linux_step_extract_start), 0f)
         val root = proot.rootfs
-        // prepareRootfsDirectory() has already created this app-private directory with the app UID.
-        prepareRootfsDirectory()
+        // installRootfs() owns rootfs preparation. Never clear it here: extraction must
+        // operate on the directory that was prepared exactly once for this transaction.
         requireSpace(SYSTEM_SPACE)
-        check(root.isDirectory) { "OmaRootLauncher rootfs directory was not created" }
+        check(root.isDirectory && root.canonicalFile == File(proot.filesDir, "omachroot").canonicalFile) {
+            "OmaRootLauncher rootfs directory is missing or points outside app storage: ${root.absolutePath}"
+        }
         journal.reset()
         provisioner.forgetAll()
         val total = tarball.length()
@@ -608,17 +649,28 @@ class Bootstrap(
                     entry.isFile -> file.outputStream().use { tar.copyTo(it) }
                     else -> continue
                 }
-                if (!entry.isSymbolicLink) runCatching { Os.chmod(file.path, entry.mode and 0x1ff or 0x180) }
+                if (!entry.isSymbolicLink) {
+                    // Do not silently ignore chmod failures: env, setpriv and the dynamic
+                    // loader must retain executable/readable modes for both runtime modes.
+                    val minimumOwnerMode = if (entry.isDirectory) 0x1c0 else 0x180 // 0700 / 0600
+                    try {
+                        Os.chmod(file.path, (entry.mode and 0x1ff) or minimumOwnerMode)
+                    } catch (e: Exception) {
+                        throw IOException("Cannot apply archive mode to $name (mode=${entry.mode.toString(8)}): ${e.message}", e)
+                    }
+                }
                 if (++count % 500 == 0) {
                     report(Stage.Extract, context.resources.getQuantityString(R.plurals.linux_step_extracted, count, count), counter.count.toFloat() / total)
                 }
             }
         }
         // Do not let configuration/pacman run against an incomplete or incorrectly unpacked tree.
-        for (required in listOf("etc", "etc/pacman.conf", "usr", "var")) {
+        for (required in listOf("etc", "etc/pacman.conf", "usr", "usr/bin", "usr/bin/env", "usr/bin/setpriv", "usr/lib", "usr/lib/libc.so.6", "var")) {
             val requiredPath = File(root, required)
             check(requiredPath.exists()) { "Arch rootfs extraction is incomplete: missing $required" }
         }
+        check(File(root, "usr/bin/env").canExecute()) { "Arch rootfs has a non-executable /usr/bin/env" }
+        check(File(root, "usr/bin/setpriv").canExecute()) { "Arch rootfs has a non-executable /usr/bin/setpriv" }
         // Ownership is switched to root by the journaled rootfs-owner step, after configure()
         // and writeMachineId() have finished their host-side writes.
     }
